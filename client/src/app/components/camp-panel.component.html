@@ -35,8 +35,8 @@
     @let res = game.resources();
     <div class="build-cost">
       <span>耗材：</span>
-      <span [class.short]="res.wood < cost.wood">木 {{ cost.wood }}</span>
-      <span [class.short]="res.stone < cost.stone">石 {{ cost.stone }}</span>
+      <span [class.short]="floorAmt(res.wood) < cost.wood">木 {{ cost.wood }}</span>
+      <span [class.short]="floorAmt(res.stone) < cost.stone">石 {{ cost.stone }}</span>
       <button
         type="button"
         class="sm confirm"

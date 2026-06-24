@@ -333,7 +333,9 @@ impl Agent {
             MentalState::Stable => config.character.efficiency_stable,
             MentalState::Strained => config.character.efficiency_strained,
             MentalState::Shaken => config.character.efficiency_shaken,
-            MentalState::Paranoid | MentalState::Broken => 0.0,
+            MentalState::Shaken => config.character.efficiency_shaken,
+            MentalState::Paranoid => config.character.efficiency_paranoid,
+            MentalState::Broken => 0.0,
         }
     }
 
@@ -526,6 +528,11 @@ impl Fortification {
             self.max = self.current;
         }
     }
+
+    pub fn floor_values(&mut self) {
+        self.current = self.current.floor();
+        self.max = self.max.floor();
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -551,6 +558,15 @@ impl Resources {
             },
         }
     }
+
+    /// 存量一律向下取整，避免 UI 與建造判斷出現小數誤差。
+    pub fn floor_stock(&mut self) {
+        self.food = self.food.floor();
+        self.water = self.water.floor();
+        self.wood = self.wood.floor();
+        self.stone = self.stone.floor();
+        self.fortification.floor_values();
+    }
 }
 
 impl Default for Resources {
@@ -567,6 +583,12 @@ pub struct Inventory {
     pub enhancement_potions: u32,
     pub stability_potions: u32,
     pub revival_items: u32,
+}
+
+impl Inventory {
+    pub fn floor_stock(&mut self) {
+        self.herbs = self.herbs.floor();
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -677,11 +699,18 @@ impl GameState {
             game_over: false,
         };
         state.recompute_passive_rates(config);
+        state.floor_economy();
         state
     }
 
     pub fn register_name(&mut self, name: String) {
         self.used_names.insert(name);
+    }
+
+    /// 資源／藥草存量向下取整。
+    pub fn floor_economy(&mut self) {
+        self.resources.floor_stock();
+        self.inventory.floor_stock();
     }
 
     pub fn living_indices(&self) -> Vec<usize> {
@@ -695,6 +724,15 @@ impl GameState {
 
     pub fn living_count(&self) -> usize {
         self.agents.iter().filter(|a| a.alive).count()
+    }
+
+    /// 倖存者（夥伴）人數，不含主角。
+    pub fn companion_count(&self) -> usize {
+        self.agents.iter().filter(|a| !a.is_protagonist).count()
+    }
+
+    pub fn can_recruit_companion(&self, max: u8) -> bool {
+        self.companion_count() < max as usize
     }
 
     pub fn disaster_index_for_day(&self, day: i64) -> Option<usize> {

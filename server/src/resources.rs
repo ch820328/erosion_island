@@ -62,6 +62,14 @@ fn work_resource_gain(
     base * factor * eff
 }
 
+/// 工作資源入庫：向下取整；有產出時至少 +1（與探索一致，避免取整後顯示 +0）。
+fn finalize_work_gain(gain: f64) -> f64 {
+    if gain <= 0.0 {
+        return 0.0;
+    }
+    gain.floor().max(1.0)
+}
+
 /// 探索資源：對口 base × scale × U(0.5,1)，命中時至少 1。
 fn explore_resource_amount(
     rng: &mut Rng,
@@ -211,6 +219,7 @@ pub fn apply_daily_upkeep(
         }
     }
 
+    state.floor_economy();
     events
 }
 
@@ -233,6 +242,12 @@ fn pre_action_check(agent: &Agent, action: PlayerAction, config: &GameConfig) ->
     }
     if !agent.can_do_action(action) {
         return Some(format!("職業限制，無法執行「{}」。", agent.action_label(action)));
+    }
+    if action != PlayerAction::Rest && agent.efficiency(config) <= 0.0 {
+        return Some(format!(
+            "精神狀態為「{}」，無法有效工作（請休整或服用安定藥）。",
+            agent.mental_state.label()
+        ));
     }
     if matches!(action, PlayerAction::Intel)
         && matches!(
@@ -328,6 +343,7 @@ pub fn execute_action(
         state.recompute_passive_rates(config);
     }
 
+    state.floor_economy();
     result
 }
 
@@ -351,13 +367,13 @@ fn cmd_gather(
 ) -> CommandResult {
     let agent = &state.agents[idx];
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::Gather);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.gather_food_base,
         agent.stats.agi,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.food += gain;
     ok_msg(&format!("【{}】採集歸來，+{:.0} 食物", name, gain))
 }
@@ -371,13 +387,13 @@ fn cmd_hunt(
 ) -> CommandResult {
     let agent = &state.agents[idx];
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::Hunt);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.hunt_food_base,
         agent.stats.str,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.food += gain;
     ok_msg(&format!("【{}】狩獵歸來，+{:.0} 食物", name, gain))
 }
@@ -391,13 +407,13 @@ fn cmd_chop(
 ) -> CommandResult {
     let agent = &state.agents[idx];
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::ChopWood);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.chop_wood_base,
         agent.stats.str,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.wood += gain;
     ok_msg(&format!("【{}】伐木歸來，+{:.0} 木材", name, gain))
 }
@@ -444,13 +460,13 @@ fn cmd_mine(
         return fail("尚未探索到礦坑，無法挖礦。");
     }
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::Mine);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.mine_stone_base,
         agent.stats.str,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.stone += gain;
     ok_msg(&format!("【{}】挖礦歸來，+{:.0} 石材", name, gain))
 }
@@ -467,13 +483,13 @@ fn cmd_carry_water(
         return fail("尚未探索到河流，無法運水。");
     }
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::CarryWater);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.carry_water_base,
         agent.stats.sta,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.water += gain;
     ok_msg(&format!("【{}】採水歸來，+{:.0} 水源", name, gain))
 }
@@ -490,13 +506,13 @@ fn cmd_draw_water(
         return fail("尚未探索到河流，無法引水。");
     }
     let eff = work_efficiency(agent, config, state.weather, PlayerAction::DrawWater);
-    let gain = work_resource_gain(
+    let gain = finalize_work_gain(work_resource_gain(
         rng,
         config.economy.draw_water_base,
         agent.stats.wis,
         agent.stats.luk,
         eff,
-    );
+    ));
     state.resources.water += gain;
     ok_msg(&format!("【{}】引水入營，+{:.0} 水源", name, gain))
 }
@@ -637,9 +653,10 @@ fn explore_single_turn(
         return format!("{}，其餘一無所獲", parts.join("、"));
     }
 
-    let max_pop = config.character.max_survivors as usize;
     let recruit_chance = explore_recruit_chance(&agent_snapshot, config);
-    if rng.next_f64() < recruit_chance.clamp(0.01, 0.20) && state.agents.len() < max_pop {
+    if rng.next_f64() < recruit_chance.clamp(0.01, 0.20)
+        && state.can_recruit_companion(config.character.max_survivors)
+    {
         let recruit = random_recruit(state, state.agents.len(), config, rng, luk);
         let rname = recruit.name.clone();
         state.agents.push(recruit.clone());

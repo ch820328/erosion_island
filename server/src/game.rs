@@ -141,13 +141,17 @@ impl GameLoop {
         if self.state.game_over {
             return game_over_block();
         }
-        execute_heal(
+        let result = execute_heal(
             &mut self.state,
             &self.config,
             doctor_id,
             target_id,
             &mut self.rng,
-        )
+        );
+        if result.ok {
+            self.state.floor_economy();
+        }
+        result
     }
 
     pub fn issue_build_facility(&mut self, agent_id: &str, kind: FacilityKind) -> CommandResult {
@@ -179,6 +183,9 @@ impl GameLoop {
             target_id,
             &mut self.rng,
         );
+        if result.ok {
+            self.state.floor_economy();
+        }
         if result.ok && item == CampItem::Revival {
             if let Some(tid) = target_id {
                 let protagonist_revived = self.state.agents.iter().any(|a| {
@@ -348,6 +355,7 @@ impl GameLoop {
         self.state.life_skills = Default::default();
         self.state.weather = crate::weather::Weather::random(&mut self.rng);
         self.state.recompute_passive_rates(&self.config);
+        self.state.floor_economy();
         let schedule = DisasterScheduler::new(&self.config).build_year_schedule(&mut self.rng);
         self.state.schedule = schedule;
     }

@@ -153,28 +153,36 @@ export interface PassiveBreakdown {
 /** 每日淨變化（被動產出 − 消耗），供 UI 日收支欄顯示。 */
 export type DailyDelta = PassiveRates;
 
+/** 資源／數量向下取整（顯示與 UI 判斷用，避免四捨五入誤導）。 */
+export function floorAmt(n: number): number {
+  return Math.floor(n);
+}
+
 export function formatDailyDelta(n: number): string {
-  const r = Math.round(n);
+  const r = Math.floor(n);
   if (r > 0) return `(+${r})`;
   if (r < 0) return `(${r})`;
   return '(0)';
 }
 
 /** 與 formatDailyDelta 相同進位，供樣式判斷用 */
-export function roundedDelta(n: number): number {
-  return Math.round(n);
+export function flooredDelta(n: number): number {
+  return Math.floor(n);
 }
+
+/** @deprecated 使用 flooredDelta */
+export const roundedDelta = flooredDelta;
 
 /** 數量顯示：固定 5 位寬、右對齊（不足補空格） */
 export function formatAmt(n: number): string {
-  const s = String(Math.round(n));
+  const s = String(Math.floor(n));
   if (s.length >= 5) return s;
   return s.padStart(5, ' ');
 }
 
 /** 現值/上限，例如 150/200 */
 export function formatPair(current: number, max: number): string {
-  return `${Math.round(current)}/${Math.round(max)}`;
+  return `${Math.floor(current)}/${Math.floor(max)}`;
 }
 
 export interface ProfessionRules {
@@ -765,21 +773,24 @@ export function normalizeResources(raw: Record<string, unknown>): Resources {
       : (fortRaw as Fortification | undefined) ?? { current: 0, max: 200 };
 
   return {
-    food: Number(raw['food'] ?? 0),
-    water: Number(raw['water'] ?? 0),
-    wood: Number(raw['wood'] ?? 0),
-    stone: Number(raw['stone'] ?? 0) + Number(raw['ore'] ?? 0),
-    fortification,
+    food: floorAmt(Number(raw['food'] ?? 0)),
+    water: floorAmt(Number(raw['water'] ?? 0)),
+    wood: floorAmt(Number(raw['wood'] ?? 0)),
+    stone: floorAmt(Number(raw['stone'] ?? 0) + Number(raw['ore'] ?? 0)),
+    fortification: {
+      current: floorAmt(fortification.current),
+      max: floorAmt(fortification.max),
+    },
   };
 }
 
 function normalizePassiveRates(raw?: Record<string, unknown>): PassiveRates {
   const r = raw ?? {};
   return {
-    food: Number(r['food'] ?? 0),
-    water: Number(r['water'] ?? 0),
-    wood: Number(r['wood'] ?? 0),
-    stone: Number(r['stone'] ?? r['ore'] ?? 0),
+    food: floorAmt(Number(r['food'] ?? 0)),
+    water: floorAmt(Number(r['water'] ?? 0)),
+    wood: floorAmt(Number(r['wood'] ?? 0)),
+    stone: floorAmt(Number(r['stone'] ?? r['ore'] ?? 0)),
   };
 }
 
@@ -819,10 +830,10 @@ function normalizeFacilityBuildable(raw: unknown): FacilityBuildable {
 function normalizeResourcePassiveLine(raw: unknown): ResourcePassiveLine {
   const r = (raw ?? {}) as Record<string, unknown>;
   return {
-    facility: Number(r['facility'] ?? 0),
-    direct: Number(r['direct'] ?? 0),
-    bonus_pct: Number(r['bonus_pct'] ?? 0),
-    total: Number(r['total'] ?? 0),
+    facility: floorAmt(Number(r['facility'] ?? 0)),
+    direct: floorAmt(Number(r['direct'] ?? 0)),
+    bonus_pct: floorAmt(Number(r['bonus_pct'] ?? 0)),
+    total: floorAmt(Number(r['total'] ?? 0)),
     profession: (r['profession'] as string | null | undefined) ?? null,
   };
 }
@@ -880,14 +891,20 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
     resources: normalizeResources(
       (raw.resources ?? {}) as unknown as Record<string, unknown>,
     ),
-    inventory: raw.inventory ?? {
-      herbs: 0,
-      hp_potions: 0,
-      sp_potions: 0,
-      enhancement_potions: 0,
-      stability_potions: 0,
-      revival_items: 0,
-    },
+    inventory: (() => {
+      const inv = raw.inventory ?? {
+        herbs: 0,
+        hp_potions: 0,
+        sp_potions: 0,
+        enhancement_potions: 0,
+        stability_potions: 0,
+        revival_items: 0,
+      };
+      return {
+        ...inv,
+        herbs: floorAmt(Number((inv as Inventory).herbs ?? 0)),
+      };
+    })(),
     facilities: {
       farms: Number((raw.facilities as Facilities | undefined)?.farms ?? 0),
       reservoirs: Number((raw.facilities as Facilities | undefined)?.reservoirs ?? 0),
@@ -912,7 +929,7 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
     dailyDelta: normalizePassiveRates(
       (raw.dailyDelta ?? raw.passiveRates) as Record<string, unknown> | undefined,
     ),
-    dailyHerbDelta: Number(raw['dailyHerbDelta'] ?? 0),
+    dailyHerbDelta: floorAmt(Number(raw['dailyHerbDelta'] ?? 0)),
     facilityCosts: normalizeFacilityCosts(raw['facilityCosts']),
     facilityBuildable: normalizeFacilityBuildable(raw['facilityBuildable']),
     weather: (raw['weather'] as WeatherKind | undefined) ?? 'fog',

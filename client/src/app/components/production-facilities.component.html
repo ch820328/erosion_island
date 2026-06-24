@@ -6,7 +6,7 @@
       @if (tcm.enabled) {
         <span class="fac-flow">
           <span class="herb-cost">🌿 {{ fmtDelta(-tcm.daily_slots) }}</span>
-          <span class="hp-gain">HP +{{ tcm.herb_per_hp | number: '1.0-0' }}</span>
+          <span class="hp-gain">HP +{{ floorAmt(tcm.herb_per_hp) }}</span>
           <span class="per">/ 人次</span>
         </span>
       } @else {

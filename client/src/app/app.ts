@@ -14,7 +14,7 @@ import {
   formatAmt,
   formatDailyDelta,
   formatPair,
-  roundedDelta,
+  flooredDelta,
 } from './models';
 
 @Component({
@@ -39,7 +39,7 @@ export class App implements OnInit {
   protected readonly fmtDelta = formatDailyDelta;
   protected readonly fmtAmt = formatAmt;
   protected readonly fmtPair = formatPair;
-  protected readonly d = roundedDelta;
+  protected readonly d = flooredDelta;
 
   randomSeed(): number {
     return Math.floor(Math.random() * 1_000_000);

@@ -30,7 +30,7 @@
       <div class="aside-head">
         <div class="roster-row">
           <h2>
-            倖存者名冊（{{ game.agents().length }}/{{ game.maxSurvivors() }}）
+            倖存者名冊（{{ game.companions().length }}/{{ game.maxSurvivors() }}）
           </h2>
           <button
             type="button"
@@ -71,7 +71,7 @@
         </p>
       }
       <div class="agent-grid">
-        @for (a of game.agents(); track a.id) {
+        @for (a of game.companions(); track a.id) {
           <div class="agent-cell">
             <app-agent-card
               [agent]="a"
@@ -87,6 +87,20 @@
     </aside>
 
     <main>
+      @if (game.protagonistAgent(); as p) {
+        <div class="protagonist-block">
+          <h2 class="protagonist-label">主角</h2>
+          <div class="protagonist-card">
+            <app-agent-card
+              [agent]="p"
+              (command)="game.command(p.id, $event)"
+            />
+            @if (!p.alive) {
+              <div class="dead-tag">已死亡</div>
+            }
+          </div>
+        </div>
+      }
       <app-log-console [messages]="game.messages()" />
     </main>
 

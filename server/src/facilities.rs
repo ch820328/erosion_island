@@ -99,7 +99,7 @@ pub fn all_facility_build_costs(state: &GameState, config: &GameConfig) -> Vec<(
 }
 
 fn can_afford(state: &GameState, cost: &BuildCost) -> bool {
-    state.resources.wood >= cost.wood && state.resources.stone >= cost.stone
+    state.resources.wood.floor() >= cost.wood && state.resources.stone.floor() >= cost.stone
 }
 
 fn pay_cost(state: &mut GameState, cost: &BuildCost) {
@@ -266,6 +266,7 @@ pub fn build_facility(
 
     if result.ok {
         state.recompute_passive_rates(config);
+        state.floor_economy();
     }
     result
 }
@@ -297,6 +298,7 @@ pub fn upgrade_medical_skill(state: &mut GameState, config: &GameConfig) -> Comm
     state.life_skills.medical_upgrade += 1;
     let lv = state.life_skills.medical_upgrade;
     let pct = (config.healing.medical_skill_per_level * lv as f64 * 100.0).round();
+    state.floor_economy();
     ok(&format!(
         "治療生活技能升至 Lv{}（治療量 +{:.0}%）",
         lv, pct

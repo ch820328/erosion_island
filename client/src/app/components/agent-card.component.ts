@@ -1,4 +1,3 @@
-import { DecimalPipe } from '@angular/common';
 import { Component, Input, OnChanges, inject, output } from '@angular/core';
 import {
   Agent,
@@ -10,6 +9,7 @@ import {
   cardGlobalActions,
   cardWorkActions,
   campItemCount,
+  floorAmt,
   isMedicalHealer,
   jobDisplay,
 } from '../models';
@@ -17,7 +17,6 @@ import { GameService } from '../game.service';
 
 @Component({
   selector: 'app-agent-card',
-  imports: [DecimalPipe],
   templateUrl: './agent-card.component.html',
   styleUrl: './agent-card.component.scss',
 })
@@ -30,6 +29,8 @@ export class AgentCardComponent implements OnChanges {
   readonly command = output<PlayerAction>();
 
   exileConfirm = false;
+
+  protected readonly floorAmt = floorAmt;
 
   readonly statKeys = ['str', 'agi', 'wis', 'sta', 'luk'] as const;
 
@@ -88,6 +89,52 @@ export class AgentCardComponent implements OnChanges {
   onSpPotionClick(ev: Event): void {
     ev.stopPropagation();
     this.game.useItem('sp_potion', this.agent.id);
+  }
+
+  get hasStabilityItem(): boolean {
+    return campItemCount(this.game.inventory(), 'stability_potion') > 0;
+  }
+
+  get hasEnhancementItem(): boolean {
+    return campItemCount(this.game.inventory(), 'enhancement') > 0;
+  }
+
+  get hasRevivalItem(): boolean {
+    return campItemCount(this.game.inventory(), 'revival') > 0;
+  }
+
+  get showItemIcons(): boolean {
+    return this.hasStabilityItem || this.hasEnhancementItem || this.hasRevivalItem;
+  }
+
+  get canUseStability(): boolean {
+    return this.agent.alive && this.hasStabilityItem;
+  }
+
+  get canUseEnhancement(): boolean {
+    return this.agent.alive && this.hasEnhancementItem;
+  }
+
+  get canUseRevival(): boolean {
+    return !this.agent.alive && this.hasRevivalItem;
+  }
+
+  onStabilityClick(ev: Event): void {
+    ev.stopPropagation();
+    if (!this.canUseStability) return;
+    this.game.useItem('stability_potion', this.agent.id);
+  }
+
+  onEnhancementClick(ev: Event): void {
+    ev.stopPropagation();
+    if (!this.canUseEnhancement) return;
+    this.game.useItem('enhancement', this.agent.id);
+  }
+
+  onRevivalClick(ev: Event): void {
+    ev.stopPropagation();
+    if (!this.canUseRevival) return;
+    this.game.useItem('revival', this.agent.id);
   }
 
   get workActions(): PlayerAction[] {

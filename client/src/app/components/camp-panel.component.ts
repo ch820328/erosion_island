@@ -4,6 +4,7 @@ import {
   FACILITY_KINDS,
   FACILITY_LABEL,
   FacilityKind,
+  floorAmt,
   jobDisplay,
 } from '../models';
 import { GameService } from '../game.service';
@@ -16,6 +17,7 @@ import { GameService } from '../game.service';
 export class CampPanelComponent {
   protected readonly game = inject(GameService);
   protected readonly jobDisplay = jobDisplay;
+  protected readonly floorAmt = floorAmt;
   protected readonly facilityKinds = FACILITY_KINDS;
   protected readonly facilityLabels = FACILITY_LABEL;
   protected readonly selectedBuild = signal<FacilityKind | null>(null);
@@ -58,7 +60,7 @@ export class CampPanelComponent {
 
   canAfford(cost: BuildCost): boolean {
     const r = this.game.resources();
-    return r.wood >= cost.wood && r.stone >= cost.stone;
+    return floorAmt(r.wood) >= cost.wood && floorAmt(r.stone) >= cost.stone;
   }
 
   toggleBuild(kind: FacilityKind): void {

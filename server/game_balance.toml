@@ -107,6 +107,7 @@ mental_paranoid_min = 10.0
 efficiency_stable = 1.0
 efficiency_strained = 0.9
 efficiency_shaken = 0.75
+efficiency_paranoid = 0.50   # 偏執仍可工作，但產量大減（舊版為 0 會出現 +0 木材）
 rest_hp_min = 4.0
 rest_hp_max = 8.0
 rest_mental_min = 10.0
@@ -116,7 +117,7 @@ starvation_days = 3
 thirst_breakdown_days = 3
 gender_stat_bonus = 1          # 男 +1 力量、女 +1 敏捷（0 = 關閉）
 protagonist_stat = 15          # 主角開局五軸
-max_survivors = 16              # 營地人數上限
+max_survivors = 16              # 倖存者（夥伴）人數上限，不含主角
 
 # ── 職業與升階 ────────────────────────────────────────────────────────────────
 [profession]

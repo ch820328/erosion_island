@@ -265,6 +265,7 @@ pub struct CharacterConfig {
     pub efficiency_stable: f64,
     pub efficiency_strained: f64,
     pub efficiency_shaken: f64,
+    pub efficiency_paranoid: f64,
     /// 休整恢復
     pub rest_hp_min: f64,
     pub rest_hp_max: f64,
@@ -278,7 +279,7 @@ pub struct CharacterConfig {
     pub gender_stat_bonus: u8,
     /// 主角開局五軸數值
     pub protagonist_stat: u8,
-    /// 營地倖存者上限（含主角）
+    /// 倖存者（夥伴）人數上限，不含主角
     pub max_survivors: u8,
 }
 
@@ -300,6 +301,7 @@ impl Default for CharacterConfig {
             efficiency_stable: 1.0,
             efficiency_strained: 0.9,
             efficiency_shaken: 0.75,
+            efficiency_paranoid: 0.5,
             rest_hp_min: 4.0,
             rest_hp_max: 8.0,
             rest_mental_min: 10.0,

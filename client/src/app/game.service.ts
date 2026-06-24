@@ -75,6 +75,15 @@ export class GameService {
     if (!id) return null;
     return this.agents().find((a) => a.id === id) ?? null;
   });
+  /** 倖存者名冊（不含主角）。 */
+  readonly companions = computed(() =>
+    this.agents().filter((a) => !a.is_protagonist),
+  );
+  readonly protagonistAgent = computed(() =>
+    this.agents().find(
+      (a) => a.is_protagonist || a.id === PROTAGONIST_ID,
+    ),
+  );
   readonly exploration = signal({ rivers_unlocked: 0, mines_unlocked: 0 });
   readonly inventory = signal({
     herbs: 0,
@@ -344,12 +353,12 @@ export class GameService {
   }
 
   canExploreAll(): boolean {
-    return this.agents().some((a) => canExplore(a));
+    return this.companions().some((a) => canExplore(a));
   }
 
   exploreAll(): void {
     if (this.gameOver()) return;
-    const ids = this.agents().filter((a) => canExplore(a)).map((a) => a.id);
+    const ids = this.companions().filter((a) => canExplore(a)).map((a) => a.id);
     if (!ids.length) {
       alert('沒有可探索的夥伴（需存活、有 SP、未休整、非崩潰）。');
       return;
@@ -493,7 +502,7 @@ export class GameService {
   useItem(item: CampItem, targetId?: string): void {
     this.http
       .post<CommandResult>('/api/use-item', { item, targetId })
-      .subscribe();
+      .subscribe({ next: () => this.refreshState() });
   }
 
   upgradeMedical(): void {

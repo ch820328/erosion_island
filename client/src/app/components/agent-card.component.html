@@ -15,26 +15,65 @@
   }
 
   <div class="head">
-    @if (canExile) {
-      <button
-        type="button"
-        class="exile"
-        [class.confirm]="exileConfirm"
-        (click)="onExileClick($event)"
-      >
-        {{ exileConfirm ? '確認' : '放逐' }}
+    <div class="head-main">
+      @if (canExile) {
+        <button
+          type="button"
+          class="exile"
+          [class.confirm]="exileConfirm"
+          (click)="onExileClick($event)"
+        >
+          {{ exileConfirm ? '確認' : '放逐' }}
+        </button>
+      }
+      <button type="button" class="name" (click)="openDetail($event)">
+        {{ agent.name }}
       </button>
+      <span class="head-meta">
+        <span class="mental" [class]="mentalClass">{{ mentalLabel }}</span>
+        <span class="sep">·</span>
+        <span>{{ genderLabel }}</span>
+        <span class="sep">·</span>
+        <span class="job">{{ jobLabel }}</span>
+      </span>
+    </div>
+    @if (showItemIcons) {
+      <div class="head-items">
+        @if (hasStabilityItem) {
+          <button
+            type="button"
+            class="item-icon stability"
+            [disabled]="!canUseStability"
+            title="使用安定藥"
+            (click)="onStabilityClick($event)"
+          >
+            🧘
+          </button>
+        }
+        @if (hasEnhancementItem) {
+          <button
+            type="button"
+            class="item-icon enhancement"
+            [disabled]="!canUseEnhancement"
+            title="使用增強藥水"
+            (click)="onEnhancementClick($event)"
+          >
+            ⚡
+          </button>
+        }
+        @if (hasRevivalItem) {
+          <button
+            type="button"
+            class="item-icon revival"
+            [disabled]="!canUseRevival"
+            title="使用復活道具"
+            (click)="onRevivalClick($event)"
+          >
+            ♻
+          </button>
+        }
+      </div>
     }
-    <button type="button" class="name" (click)="openDetail($event)">
-      {{ agent.name }}
-    </button>
-    <span class="head-meta">
-      <span class="mental" [class]="mentalClass">{{ mentalLabel }}</span>
-      <span class="sep">·</span>
-      <span>{{ genderLabel }}</span>
-      <span class="sep">·</span>
-      <span class="job">{{ jobLabel }}</span>
-    </span>
   </div>
 
   <div class="meters">
@@ -42,7 +81,7 @@
       <div class="meter-head">
         <span class="meter-label hp-label">HP</span>
         <span class="meter-val">
-          <span>{{ agent.hp | number: '1.0-0' }}/{{ agent.max_hp | number: '1.0-0' }}</span>
+          <span>{{ floorAmt(agent.hp) }}/{{ floorAmt(agent.max_hp) }}</span>
           @if (canUseHpPotion) {
             <button
               type="button"
@@ -61,7 +100,7 @@
       <div class="meter-head">
         <span class="meter-label sp-label">SP</span>
         <span class="meter-val">
-          <span>{{ agent.sp }}/{{ agent.sp_max }}</span>
+          <span>{{ floorAmt(agent.sp) }}/{{ floorAmt(agent.sp_max) }}</span>
           @if (canUseSpPotion) {
             <button
               type="button"
