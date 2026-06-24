@@ -1,0 +1,176 @@
+# Erosion Island 平衡設定
+# 修改後重啟 server 生效。路徑：server/game_balance.toml 或專案根 game_balance.toml
+# 對應文件：docs/05_stats_economy.md
+
+# ── 天災排程 ──────────────────────────────────────────────────────────────────
+[disaster]
+cycle_length = 28
+cycles = 13
+early_buffer = 2
+omen_lead_min = 3
+omen_lead_max = 5
+damage_per_cycle = 200       # 第 N 週期天災傷害 = 200 × N（200 起跳，每次 +200）
+
+# ── 資源與設施 ────────────────────────────────────────────────────────────────
+[economy]
+start_food = 60.0
+start_water = 20.0
+start_wood = 40.0
+start_stone = 0.0
+food_per_capita = 1.0          # 每人每日食物
+water_per_capita = 1.0         # 每人每日水源
+wood_decay_per_day = 0.5
+gather_food_base = 4.0
+hunt_food_base = 7.0           # 進階採集（狩獵）
+chop_wood_base = 6.0
+mine_stone_base = 4.0
+carry_water_base = 4.0
+draw_water_base = 7.0          # 進階採水（引水）
+build_wood_cost = 5.0
+build_fort_gain = 15.0
+engineer_fort_multiplier = 1.6
+fort_start_max = 200.0        # 工事初始容量（建造可擴充）
+passive_food_per_farm = 1.0
+farm_water_per_day = 1.0        # 每座農田每日灌溉耗水
+passive_water_per_reservoir = 1.0
+passive_water_per_river = 0.5      # 探索到河流後每日直接產水
+passive_wood_per_sawmill = 1.0
+passive_stone_per_mine_shaft = 1.0
+passive_herbs_per_greenhouse = 1.0
+reservoir_wood_cost = 12.0
+reservoir_stone_cost = 3.0
+mine_shaft_wood_cost = 6.0
+mine_shaft_stone_cost = 9.0
+sawmill_wood_cost = 15.0
+farm_wood_cost = 10.0
+farm_stone_cost = 5.0
+greenhouse_wood_cost = 10.0
+greenhouse_stone_cost = 5.0
+tcm_clinic_wood_cost = 8.0
+tcm_clinic_stone_cost = 7.0
+explore_resource_scale = 0.35   # 探索單種資源 ≈ 對口工作 ×35%，低於專職
+explore_food_min = 2.0
+explore_food_max = 5.0
+explore_wood_min = 1.0
+explore_wood_max = 3.0
+explore_herb_min = 0.5
+explore_herb_max = 1.5
+explore_water_min = 1.0
+explore_water_max = 3.0
+explore_stone_min = 1.0
+explore_stone_max = 3.0
+facility_cost_scale_per_build = 0.5   # 每多一座同類設施 +50% 耗材
+
+# ── 天氣 ──────────────────────────────────────────────────────────────────────
+[weather]
+hot_water_mult = 1.5
+hot_work_eff = 0.85
+humid_wood_mult = 0.9
+humid_work_eff = 0.90
+cold_food_mult = 1.5
+cold_work_eff = 0.85
+dry_stone_mult = 0.9
+dry_work_eff = 0.90
+fog_work_eff = 0.75
+fog_intel_eff = 1.10
+earthquake_work_eff = 0.85
+earthquake_heavy_eff = 0.65
+sandstorm_outdoor_eff = 0.55
+sandstorm_work_eff = 0.75
+explore_empty_chance = 0.25
+explore_injury_chance = 0.10
+explore_recruit_base = 0.05
+explore_river_chance = 0.05
+explore_mine_chance = 0.05
+explore_item_chance = 0.10
+explore_item_revival_weight = 0.01
+explore_item_hp_weight = 0.40
+explore_item_sp_weight = 0.25
+explore_item_enhancement_weight = 0.19
+explore_item_stability_weight = 0.15
+explore_resource_chance = 0.20
+
+# ── 角色屬性 ──────────────────────────────────────────────────────────────────
+[character]
+hp_min = 30.0
+hp_max = 100.0
+sp_min = 3
+sp_max = 10
+sp_daily_regen = 3              # SP 恢復基礎值；實際 + 隨機(0～體力/5)
+stat_cap = 20
+stat_roll_min = 8
+stat_roll_max = 14
+mental_stable_min = 70.0
+mental_strained_min = 50.0
+mental_shaken_min = 30.0
+mental_paranoid_min = 10.0
+efficiency_stable = 1.0
+efficiency_strained = 0.9
+efficiency_shaken = 0.75
+rest_hp_min = 4.0
+rest_hp_max = 8.0
+rest_mental_min = 10.0
+rest_mental_max = 15.0
+rest_stress_relief = 15.0
+starvation_days = 3
+thirst_breakdown_days = 3
+gender_stat_bonus = 1          # 男 +1 力量、女 +1 敏捷（0 = 關閉）
+protagonist_stat = 15          # 主角開局五軸
+max_survivors = 16              # 營地人數上限
+
+# ── 職業與升階 ────────────────────────────────────────────────────────────────
+[profession]
+job_discovery_chance = 0.01      # 1% 探索悟出任意基本職
+promote_chance = 0.001           # 0.1% 對口工作升階或升等
+tier_base_chance = 0.0001       # 舊版（保留）
+tier_chance_per_10_actions = 0.0001
+tier_pity_count = 500
+max_tier = 5
+protagonist_max_grade = 4        # 主角五階段升等：主角(0)→英雄→傳奇→守島者→救世主(4)
+spec_growth_base_min = 30.0     # 專項：(30+10N)%
+spec_growth_base_max = 50.0     #       (50+10N)%
+spec_growth_n_mul = 10.0
+other_growth_min = 10.0
+other_growth_max = 30.0
+spawn_none = 0.90
+spawn_tier0 = 0.09
+spawn_tier1 = 0.009
+spawn_tier2 = 0.0009
+spawn_tier3 = 0.00009
+spawn_tier4 = 0.00001
+tier_output_bonus_per_level = 0.10  # 0 階 +10%，每升一階再多 +10%
+
+# ── 治療 ──────────────────────────────────────────────────────────────────────
+[healing]
+medical_skill_per_level = 0.10  # 每級 +10% 治療
+heal_roll_min = 1.0
+heal_roll_max = 1.20
+doctor_tier_heal_bonus = 0.03
+medical_skill_upgrade_wood = 10.0
+medical_skill_upgrade_herb = 1.0
+hp_potion_min = 25.0
+hp_potion_max = 40.0
+stability_potion_mental_min = 12.0
+stability_potion_mental_max = 22.0
+stability_potion_stress_relief = 20.0
+
+# ── 磨損與 HP 侵蝕 ────────────────────────────────────────────────────────────
+[erosion]
+loop_decay = 0.10               # 局末跨局能力上限 -10%
+breakdown_threshold = 30.0
+unfed_max_hp_loss = 5.0         # 飽食不足每日 max_hp -5（×精神倍率）
+max_hp_floor = 10.0
+mental_mult_stable = 1.0
+mental_mult_strained = 1.25
+mental_mult_shaken = 1.5
+mental_mult_paranoid = 1.75
+mental_mult_broken = 2.0
+strain_disaster_injury = 15.0
+strain_starvation = 10.0
+strain_witness_death = 25.0
+strain_abandoned = 20.0
+revival_hp_ratio = 0.30
+
+# ── 敘事 / 朝會 ────────────────────────────────────────────────────────────────
+[narrative]
+briefing_max_speakers = 3    # 每日朝會發言人數上限（優先：主角、受傷、精神異常）

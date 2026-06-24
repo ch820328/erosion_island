@@ -1,0 +1,298 @@
+:host {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.card {
+  border: 1px solid #3a4a3f66;
+  background: #0f1115cc;
+  border-radius: 6px;
+  padding: 6px 7px;
+  overflow-x: hidden;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.card.dead {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+
+.exile {
+  flex-shrink: 0;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid #c8553d66;
+  color: #f0a090;
+  background: #2a1515;
+  cursor: pointer;
+}
+
+.exile.confirm {
+  border-color: #c8553d;
+  background: #c8553d;
+  color: #fff;
+}
+
+.name {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 14px;
+  color: #e8e1d5;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: #ffffff33;
+  text-underline-offset: 2px;
+}
+
+.name:hover {
+  color: #34d399;
+  text-decoration-color: #34d39966;
+}
+
+.head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  font-size: 11px;
+  color: #94a3b8;
+  min-width: 0;
+}
+
+.sep {
+  opacity: 0.5;
+}
+
+.job {
+  color: #cbd5e1;
+}
+
+.mental {
+  font-weight: 600;
+}
+
+.mental.stable {
+  color: #34d399;
+}
+
+.mental.strained {
+  color: #facc15;
+}
+
+.mental.shaken {
+  color: #fb923c;
+}
+
+.mental.paranoid {
+  color: #c8553d;
+}
+
+.mental.broken,
+.mental.dementia {
+  color: #c084fc;
+}
+
+.meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2px;
+  font-size: 10px;
+  color: #e8e1d580;
+}
+
+.meter-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.potion {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  color: #e8e1d5;
+  border: 1px solid #ffffff33;
+}
+
+.potion.hp {
+  background: #5c2a2a;
+  border-color: #c8553d88;
+}
+
+.potion.hp:hover {
+  background: #c8553d;
+}
+
+.potion.sp {
+  background: #1e3a5f;
+  border-color: #60a5fa88;
+}
+
+.potion.sp:hover {
+  background: #3b82f6;
+}
+
+.meter-label {
+  font-weight: 600;
+}
+
+.hp-label {
+  color: #f0a090;
+}
+
+.sp-label {
+  color: #93c5fd;
+}
+
+.bar {
+  height: 4px;
+  width: 100%;
+  background: #00000066;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.fill.hp {
+  height: 100%;
+  background: #c8553d;
+}
+
+.fill.sp {
+  height: 100%;
+  background: #3b82f6;
+}
+
+.stats {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.stat {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: #1a1f2e;
+  color: #cbd5e1;
+}
+
+.actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.work-side {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.global-side {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.act,
+.heal {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid #ffffff22;
+  color: #e8e1d5;
+  cursor: pointer;
+  background: #2a3a2f;
+  flex-shrink: 0;
+}
+
+.act.global {
+  background: #1a2a3a;
+  border-color: #60a5fa44;
+}
+
+.act.heal {
+  background: #1e3a5f;
+}
+
+.act.heal.active {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px #60a5fa66;
+}
+
+.act.heal:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.card.item-target {
+  border-color: #34d399;
+  box-shadow: 0 0 0 1px #34d39966;
+}
+
+.pick-item,
+.pick-heal {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e8e1d5;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.pick-item {
+  background: #14532d;
+  border: 1px solid #34d399;
+}
+
+.card.heal-target {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px #60a5fa66;
+}
+
+.pick-heal {
+  background: #1e3a5f;
+  border: 1px solid #60a5fa;
+}

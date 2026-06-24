@@ -1,0 +1,122 @@
+@if (agent(); as a) {
+  <div class="backdrop" (click)="close()">
+    <div class="panel scroll-y" (click)="$event.stopPropagation()">
+      <header>
+        <div>
+          <h2>{{ a.name }}</h2>
+          <p class="sub">
+            {{ gender(a) }} · {{ jobDisplay(a.job, a.is_protagonist, a.job_display) }} ·
+            {{ mental(a) }}
+            @if (!a.alive) {
+              <span class="dead">（已陣亡）</span>
+            }
+          </p>
+        </div>
+        <button type="button" class="close" (click)="close()">✕</button>
+      </header>
+
+      <div class="body">
+        <section class="radar-block">
+          <h3>能力五維</h3>
+          <svg viewBox="0 0 220 220" class="radar">
+            @for (ring of [0.25, 0.5, 0.75, 1]; track ring) {
+              <polygon [attr.points]="gridPoints(ring)" class="grid" />
+            }
+            <polygon [attr.points]="capPolygon()" class="cap" />
+            <polygon [attr.points]="statPolygon()" class="stat" />
+            @for (p of radarPoints(a); track p.key) {
+              <text [attr.x]="p.labelX" [attr.y]="p.labelY" class="label">
+                {{ p.label }} {{ a.stats[p.key] }}
+              </text>
+            }
+          </svg>
+          <ul class="stat-cap">
+            @for (key of statKeys; track key) {
+              <li>
+                <span>{{ statName(key) }}</span>
+                <span>{{ a.stats[key] }} / {{ a.max_stats[key] }}</span>
+              </li>
+            }
+          </ul>
+        </section>
+
+        <section class="job-block">
+          <h3>職業進度</h3>
+          @if (a.is_protagonist) {
+            @if (
+              (a.job.grade ?? 0) >= (rules().protagonistMaxGrade ?? 4) &&
+              (a.job.tier ?? 0) >= rules().maxTier
+            ) {
+              <dl class="prog">
+                <dt>目前</dt>
+                <dd>{{ jobDisplay(a.job, true, a.job_display) }}</dd>
+                <dt>升等</dt>
+                <dd>已達五階頂點（救世主）</dd>
+              </dl>
+            } @else {
+              <dl class="prog">
+                <dt>目前</dt>
+                <dd>{{ jobDisplay(a.job, true, a.job_display) }}</dd>
+                <dt>升等品階</dt>
+                <dd>五階段：主角 → 英雄 → 傳奇 → 守島者 → 救世主</dd>
+                <dt>已解鎖工作</dt>
+                <dd>{{ a.work_actions?.length ?? 0 }} 項（探索／休整另計）</dd>
+                <dt>升階／升等機率</dt>
+                <dd>{{ formatPct(tierChance(a)) }}（任何工作）</dd>
+                <dt>下一目標</dt>
+                <dd>
+                  @if ((a.job.tier ?? 0) < rules().maxTier) {
+                    {{ nextTierLabel(a.job.tier ?? 0, a.job.grade) }}
+                  } @else {
+                    {{ protagonistNextGrade(a.job.grade ?? 0) }}
+                  }
+                </dd>
+              </dl>
+            }
+          } @else if (!a.job.line && !a.job.kind) {
+            <dl class="prog">
+              <dt>目前</dt>
+              <dd>無職業</dd>
+              <dt>悟職業</dt>
+              <dd>
+                探索時
+                {{ formatPct(rules().jobDiscoveryChance) }}
+                機率獲得七基本職之一
+              </dd>
+            </dl>
+          } @else if (
+            a.job.tier >= rules().maxTier && (a.job.grade ?? 0) >= 2
+          ) {
+            <dl class="prog">
+              <dt>目前</dt>
+              <dd>{{ jobDisplay(a.job, false, a.job_display) }}</dd>
+              <dt>升階</dt>
+              <dd>已達傳奇頂點</dd>
+            </dl>
+          } @else {
+            <dl class="prog">
+              <dt>目前</dt>
+              <dd>{{ jobDisplay(a.job, false, a.job_display) }}</dd>
+              <dt>已解鎖工作</dt>
+              <dd>{{ a.work_actions?.length ?? 0 }} 項（探索／休整另計）</dd>
+              <dt>升階／升等機率</dt>
+              <dd>{{ formatPct(tierChance(a)) }}（對口工作）</dd>
+              <dt>下一目標</dt>
+              <dd>
+                @if (a.job.tier < rules().maxTier) {
+                  {{ nextTierLabel(a.job.tier, a.job.grade) }}
+                } @else {
+                  職業升等（進階／傳奇分支）
+                }
+              </dd>
+            </dl>
+          }
+
+          @if (a.persona_seed) {
+            <p class="persona">{{ a.persona_seed }}</p>
+          }
+        </section>
+      </div>
+    </div>
+  </div>
+}

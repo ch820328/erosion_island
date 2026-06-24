@@ -1,0 +1,19 @@
+<div class="panel">
+  <div class="head">
+    <span class="title">🗺️ 時間軸 / 前兆</span>
+    <span class="meta">第 {{ cycle }} 週期 · Day {{ day }} / {{ totalDays }}</span>
+  </div>
+  <div class="weather" [class]="weather">
+    <span class="weather-label">🌤 {{ weatherLabel }}</span>
+    <span class="weather-desc">{{ weatherDesc }}</span>
+  </div>
+  <div class="bar"><div class="fill" [style.width.%]="progress"></div></div>
+  <ul class="omens">
+    @for (o of omens; track $index) {
+      <li>⚠ {{ o }}</li>
+    }
+    @if (omens.length === 0) {
+      <li class="calm">（島嶼暫時平靜……）</li>
+    }
+  </ul>
+</div>

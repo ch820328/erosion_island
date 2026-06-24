@@ -1,0 +1,64 @@
+.prod-fac {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid #3a4a3f44;
+  border-radius: 8px;
+  background: #0f111588;
+  font-size: 11px;
+  color: #e8e1d5cc;
+}
+
+h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #e8e1d599;
+}
+
+.fac-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.fac-name {
+  font-weight: 600;
+  color: #e8e1d5;
+}
+
+.fac-flow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.herb-cost {
+  color: #f87171;
+}
+
+.hp-gain {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.per {
+  color: #e8e1d577;
+  font-size: 10px;
+}
+
+.fac-warn {
+  color: #fbbf24;
+  font-size: 10px;
+}
+
+.fac-empty {
+  margin: 0;
+  color: #e8e1d566;
+  font-size: 10px;
+}

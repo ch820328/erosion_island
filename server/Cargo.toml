@@ -1,0 +1,37 @@
+[package]
+name = "erosion-island-server"
+version = "0.1.0"
+edition = "2021"
+description = "Erosion Island 後端：天災排程、靈魂磨損、記憶/關係/敘事層（Rust + axum + tokio）"
+
+[lib]
+name = "erosion_island"
+path = "src/lib.rs"
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+
+[[bin]]
+name = "sim"
+path = "src/bin/sim.rs"
+
+[[bin]]
+name = "narrate"
+path = "src/bin/narrate.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+dotenvy = "0.15"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4"] }
+toml = "0.8"
+
+[profile.dev]
+opt-level = 0

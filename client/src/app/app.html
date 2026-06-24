@@ -1,0 +1,178 @@
+<div class="app">
+  <header>
+    <div>
+      <h1>🌋 Erosion Island｜侵蝕之島</h1>
+      <p class="sub">
+        365 天無人島 AI 生存博弈 · Rust 後端 + Angular 前端
+        <span [class.on]="game.connected()" class="dot"></span>
+        {{ game.connected() ? '已連線' : '未連線' }}
+      </p>
+    </div>
+    <div class="controls">
+      <button
+        [disabled]="game.tickInProgress() || game.gameOver()"
+        (click)="game.tick()"
+      >
+        {{
+          game.gameOver()
+            ? '遊戲結束'
+            : game.tickInProgress()
+              ? '推進中…'
+              : '推進一天 ▶'
+        }}
+      </button>
+      <button (click)="game.newGame(randomSeed())">新局</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <aside class="scroll-y">
+      <div class="aside-head">
+        <div class="roster-row">
+          <h2>
+            倖存者名冊（{{ game.agents().length }}/{{ game.maxSurvivors() }}）
+          </h2>
+          <button
+            type="button"
+            class="explore-all-btn"
+            [disabled]="!game.canExploreAll()"
+            (click)="game.exploreAll()"
+          >
+            全員探索
+          </button>
+        </div>
+        <div class="items-strip">
+          @for (def of campItemDefs; track def.id) {
+            <button
+              class="item-btn"
+              [class.active]="game.pendingItemUse() === def.id"
+              [disabled]="!campItemCount(game.inventory(), def.id)"
+              (click)="game.startItemUse(def.id)"
+            >
+              {{ def.shortLabel }} ×{{ campItemCount(game.inventory(), def.id) }}
+            </button>
+          }
+        </div>
+      </div>
+      @if (game.pendingItemUse(); as item) {
+        <p class="item-pending">
+          已選 {{ itemLabels[item] }}，點下方人物卡使用
+          <button type="button" class="item-btn link" (click)="game.cancelItemUse()">
+            取消
+          </button>
+        </p>
+      }
+      @if (game.pendingHealDoctor(); as doc) {
+        <p class="item-pending heal-pending">
+          已選【{{ doc.name }}】治療，點下方受傷夥伴
+          <button type="button" class="item-btn link" (click)="game.cancelHeal()">
+            取消
+          </button>
+        </p>
+      }
+      <div class="agent-grid">
+        @for (a of game.agents(); track a.id) {
+          <div class="agent-cell">
+            <app-agent-card
+              [agent]="a"
+              (command)="game.command(a.id, $event)"
+              (exile)="game.exile(a.id)"
+            />
+            @if (!a.alive) {
+              <div class="dead-tag">已死亡</div>
+            }
+          </div>
+        }
+      </div>
+    </aside>
+
+    <main>
+      <app-log-console [messages]="game.messages()" />
+    </main>
+
+    <section class="scroll-y">
+      <app-map-panel
+        [day]="game.day()"
+        [totalDays]="game.totalDays()"
+        [cycle]="game.cycle"
+        [omens]="game.omens()"
+        [weather]="game.weather()"
+      />
+      <div class="res-block">
+        <div class="res-head">
+          <span></span>
+          <span class="res-amt-head">存量</span>
+          <span class="res-delta-head">日收支</span>
+        </div>
+        <div class="res-row">
+          <span class="res-label">🍖 食物</span>
+          <span class="amt">{{ fmtAmt(game.resources().food) }}</span>
+          <span
+            class="delta"
+            [class.pos]="d(game.dailyDelta().food) > 0"
+            [class.neg]="d(game.dailyDelta().food) < 0"
+            >{{ fmtDelta(game.dailyDelta().food) }}</span
+          >
+        </div>
+        <div class="res-row">
+          <span class="res-label">💧 水源</span>
+          <span class="amt">{{ fmtAmt(game.resources().water) }}</span>
+          <span
+            class="delta"
+            [class.pos]="d(game.dailyDelta().water) > 0"
+            [class.neg]="d(game.dailyDelta().water) < 0"
+            >{{ fmtDelta(game.dailyDelta().water) }}</span
+          >
+        </div>
+        <div class="res-row">
+          <span class="res-label">🪵 木材</span>
+          <span class="amt">{{ fmtAmt(game.resources().wood) }}</span>
+          <span
+            class="delta"
+            [class.pos]="d(game.dailyDelta().wood) > 0"
+            [class.neg]="d(game.dailyDelta().wood) < 0"
+            >{{ fmtDelta(game.dailyDelta().wood) }}</span
+          >
+        </div>
+        <div class="res-row">
+          <span class="res-label">🪨 石材</span>
+          <span class="amt">{{ fmtAmt(game.resources().stone) }}</span>
+          <span
+            class="delta"
+            [class.pos]="d(game.dailyDelta().stone) > 0"
+            [class.neg]="d(game.dailyDelta().stone) < 0"
+            >{{ fmtDelta(game.dailyDelta().stone) }}</span
+          >
+        </div>
+        <div class="res-row">
+          <span class="res-label">🌿 藥草</span>
+          <span class="amt">{{ fmtAmt(game.inventory().herbs) }}</span>
+          <span
+            class="delta"
+            [class.pos]="d(herbProd()) > 0"
+            [class.neg]="d(herbProd()) < 0"
+            >{{ fmtDelta(herbProd()) }}</span
+          >
+        </div>
+      </div>
+      <app-production-facilities />
+      <div class="fort-gauge">
+        <div class="fort-head">
+          <span class="fort-label">🛡️ 工事</span>
+          <span class="fort-val">{{
+            fmtPair(
+              game.resources().fortification.current,
+              game.resources().fortification.max
+            )
+          }}</span>
+        </div>
+        <div class="fort-track">
+          <div class="fort-fill" [style.width.%]="fortPct()"></div>
+        </div>
+      </div>
+      <app-camp-panel />
+    </section>
+  </div>
+</div>
+<app-agent-detail-modal />
+<app-game-over-modal />

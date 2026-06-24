@@ -1,0 +1,50 @@
+<div class="camp">
+  <h3>生活技能</h3>
+  <div class="skill-row">
+    治療 Lv.{{ game.lifeSkills().medicalEffective }}/{{
+      game.lifeSkills().medicalMax
+    }}
+    <button class="sm" (click)="game.upgradeMedical()">升級</button>
+  </div>
+
+  <h3>建造設施</h3>
+  <div class="fac-owned">
+    @for (line of facilityLines; track line.key) {
+      <div class="fac-line">
+        <span class="fac-label">{{ line.label }}</span>
+        <span class="fac-meta">{{ line.meta }}</span>
+      </div>
+    }
+  </div>
+  <p class="build-note">由主角動手建造；同類設施越多，耗材越高（+50%/座）</p>
+  <div class="build-btns">
+    @for (kind of facilityKinds; track kind) {
+      <button
+        type="button"
+        class="sm build-btn"
+        [class.active]="selectedBuild() === kind"
+        [class.unavailable]="!canBuild(kind)"
+        (click)="toggleBuild(kind)"
+      >
+        {{ facilityLabels[kind] }}
+      </button>
+    }
+  </div>
+  @if (selectedBuild(); as kind) {
+    @let cost = buildCost(kind);
+    @let res = game.resources();
+    <div class="build-cost">
+      <span>耗材：</span>
+      <span [class.short]="res.wood < cost.wood">木 {{ cost.wood }}</span>
+      <span [class.short]="res.stone < cost.stone">石 {{ cost.stone }}</span>
+      <button
+        type="button"
+        class="sm confirm"
+        [disabled]="!canAfford(cost)"
+        (click)="confirmBuild(kind)"
+      >
+        建造
+      </button>
+    </div>
+  }
+</div>

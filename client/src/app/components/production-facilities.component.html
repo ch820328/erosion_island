@@ -1,0 +1,19 @@
+<div class="prod-fac">
+  <h3>生產設施</h3>
+  @if (tcm.clinics > 0) {
+    <div class="fac-row">
+      <span class="fac-name">中醫診所 ×{{ tcm.clinics }}</span>
+      @if (tcm.enabled) {
+        <span class="fac-flow">
+          <span class="herb-cost">🌿 {{ fmtDelta(-tcm.daily_slots) }}</span>
+          <span class="hp-gain">HP +{{ tcm.herb_per_hp | number: '1.0-0' }}</span>
+          <span class="per">/ 人次</span>
+        </span>
+      } @else {
+        <span class="fac-warn">缺醫師，無法運作</span>
+      }
+    </div>
+  } @else {
+    <p class="fac-empty">尚未建造生產設施</p>
+  }
+</div>

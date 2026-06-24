@@ -1,0 +1,118 @@
+<div
+  class="card"
+  [class.dead]="!agent.alive"
+  [class.item-target]="isItemTarget"
+  [class.heal-target]="isHealTarget"
+>
+  @if (isHealTarget) {
+    <button type="button" class="pick-heal" (click)="pickForHeal()">
+      點此接受治療
+    </button>
+  } @else if (isItemTarget) {
+    <button type="button" class="pick-item" (click)="pickForItem()">
+      點此使用{{ pendingItemLabel }}
+    </button>
+  }
+
+  <div class="head">
+    @if (canExile) {
+      <button
+        type="button"
+        class="exile"
+        [class.confirm]="exileConfirm"
+        (click)="onExileClick($event)"
+      >
+        {{ exileConfirm ? '確認' : '放逐' }}
+      </button>
+    }
+    <button type="button" class="name" (click)="openDetail($event)">
+      {{ agent.name }}
+    </button>
+    <span class="head-meta">
+      <span class="mental" [class]="mentalClass">{{ mentalLabel }}</span>
+      <span class="sep">·</span>
+      <span>{{ genderLabel }}</span>
+      <span class="sep">·</span>
+      <span class="job">{{ jobLabel }}</span>
+    </span>
+  </div>
+
+  <div class="meters">
+    <div class="meter">
+      <div class="meter-head">
+        <span class="meter-label hp-label">HP</span>
+        <span class="meter-val">
+          <span>{{ agent.hp | number: '1.0-0' }}/{{ agent.max_hp | number: '1.0-0' }}</span>
+          @if (canUseHpPotion) {
+            <button
+              type="button"
+              class="potion hp"
+              title="使用 HP 藥水"
+              (click)="onHpPotionClick($event)"
+            >
+              +
+            </button>
+          }
+        </span>
+      </div>
+      <div class="bar"><div class="fill hp" [style.width.%]="hpPct"></div></div>
+    </div>
+    <div class="meter">
+      <div class="meter-head">
+        <span class="meter-label sp-label">SP</span>
+        <span class="meter-val">
+          <span>{{ agent.sp }}/{{ agent.sp_max }}</span>
+          @if (canUseSpPotion) {
+            <button
+              type="button"
+              class="potion sp"
+              title="使用 SP 藥水"
+              (click)="onSpPotionClick($event)"
+            >
+              +
+            </button>
+          }
+        </span>
+      </div>
+      <div class="bar"><div class="fill sp" [style.width.%]="spPct"></div></div>
+    </div>
+  </div>
+
+  <div class="stats">
+    @for (key of statKeys; track key) {
+      <span class="stat" [title]="statFull(key)">
+        {{ statShort(key) }}{{ statVal(key) }}
+      </span>
+    }
+  </div>
+
+  @if (agent.alive && (workActions.length || globalActions.length || canHeal)) {
+    <div class="actions">
+      <div class="work-side">
+        @for (act of workActions; track act) {
+          <button type="button" class="act" (click)="doAction(act)">
+            {{ actionLabel(act) }}
+          </button>
+        }
+        @if (canHeal) {
+          <button
+            type="button"
+            class="act heal"
+            [class.active]="game.pendingHealDoctorId() === agent.id"
+            [disabled]="!canStartHeal"
+            (click)="onHealClick($event)"
+          >
+            治療
+          </button>
+        }
+      </div>
+      <div class="global-side">
+        @for (act of globalActions; track act) {
+          <button type="button" class="act global" (click)="doAction(act)">
+            {{ actionLabel(act) }}
+          </button>
+        }
+      </div>
+    </div>
+  }
+</div>

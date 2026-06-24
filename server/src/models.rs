@@ -1,0 +1,880 @@
+//! 核心列舉與資料模型（對應 docs/02_system_spec.md、docs/05_stats_economy.md）。
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{CharacterConfig, GameConfig};
+use crate::weather::Weather;
+use crate::memory::MemoryLog;
+use crate::rng::Rng;
+use crate::stats::Stats;
+
+pub use crate::profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot, skill_count_for_tier};
+
+/// 玩家主角的 agent id（與 social::PLAYER_ID 相同）。
+pub const PROTAGONIST_ID: &str = "player";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gender {
+    Male,
+    Female,
+}
+
+impl Gender {
+    pub fn random(rng: &mut Rng) -> Self {
+        if rng.next_f64() < 0.5 {
+            Gender::Male
+        } else {
+            Gender::Female
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Gender::Male => "男",
+            Gender::Female => "女",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisasterType {
+    HeavyRain,
+    AcidRain,
+    Tornado,
+    Earthquake,
+    ToxicFog,
+    Landslide,
+    Wildfire,
+    Volcano,
+}
+
+impl DisasterType {
+    pub fn label(&self) -> &'static str {
+        match self {
+            DisasterType::HeavyRain => "強暴雨",
+            DisasterType::AcidRain => "酸雨",
+            DisasterType::Tornado => "龍捲風",
+            DisasterType::Earthquake => "地震",
+            DisasterType::ToxicFog => "毒霧",
+            DisasterType::Landslide => "山崩",
+            DisasterType::Wildfire => "森林大火",
+            DisasterType::Volcano => "終焉火山",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MentalState {
+    Stable,
+    Strained,
+    Shaken,
+    Paranoid,
+    #[serde(alias = "dementia")]
+    Broken,
+}
+
+impl MentalState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            MentalState::Stable => "安定",
+            MentalState::Strained => "緊繃",
+            MentalState::Shaken => "動搖",
+            MentalState::Paranoid => "偏執",
+            MentalState::Broken => "崩潰",
+        }
+    }
+
+    pub fn from_mental(mental: f64, cfg: &CharacterConfig) -> Self {
+        if mental >= cfg.mental_stable_min {
+            MentalState::Stable
+        } else if mental >= cfg.mental_strained_min {
+            MentalState::Strained
+        } else if mental >= cfg.mental_shaken_min {
+            MentalState::Shaken
+        } else if mental >= cfg.mental_paranoid_min {
+            MentalState::Paranoid
+        } else {
+            MentalState::Broken
+        }
+    }
+}
+
+/// 玩家指派夥伴執行的當日行動。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerAction {
+    Gather,
+    Hunt,
+    ChopWood,
+    Build,
+    Rest,
+    Explore,
+    Mine,
+    CarryWater,
+    DrawWater,
+    Intel,
+    Repair,
+}
+
+impl PlayerAction {
+    pub fn label(&self) -> &'static str {
+        self.label_for_grade(ProfessionGrade::Basic)
+    }
+
+    /// 依職業品級顯示工作名稱（一般／進階／傳奇）。
+    pub fn label_for_grade(&self, grade: ProfessionGrade) -> &'static str {
+        match (self, grade) {
+            (PlayerAction::Gather, ProfessionGrade::Basic) => "採集",
+            (PlayerAction::Gather, ProfessionGrade::Advanced) => "豐收採集",
+            (PlayerAction::Gather, ProfessionGrade::Legend) => "大豐收",
+            (PlayerAction::Hunt, ProfessionGrade::Basic) => "狩獵",
+            (PlayerAction::Hunt, ProfessionGrade::Advanced) => "精獵",
+            (PlayerAction::Hunt, ProfessionGrade::Legend) => "神獵",
+            (PlayerAction::ChopWood, ProfessionGrade::Basic) => "伐木",
+            (PlayerAction::ChopWood, ProfessionGrade::Advanced) => "快伐",
+            (PlayerAction::ChopWood, ProfessionGrade::Legend) => "巨木斬",
+            (PlayerAction::Build, ProfessionGrade::Basic) => "建造",
+            (PlayerAction::Build, ProfessionGrade::Advanced) => "築造",
+            (PlayerAction::Build, ProfessionGrade::Legend) => "大營造",
+            (PlayerAction::Rest, _,) => "休整",
+            (PlayerAction::Explore, ProfessionGrade::Basic) => "探索",
+            (PlayerAction::Explore, ProfessionGrade::Advanced) => "深入探索",
+            (PlayerAction::Explore, ProfessionGrade::Legend) => "秘境踏查",
+            (PlayerAction::Mine, ProfessionGrade::Basic) => "挖礦",
+            (PlayerAction::Mine, ProfessionGrade::Advanced) => "深掘",
+            (PlayerAction::Mine, ProfessionGrade::Legend) => "開脈採石",
+            (PlayerAction::CarryWater, ProfessionGrade::Basic) => "採水",
+            (PlayerAction::CarryWater, ProfessionGrade::Advanced) => "迅捷採水",
+            (PlayerAction::CarryWater, ProfessionGrade::Legend) => "涌泉搬運",
+            (PlayerAction::DrawWater, ProfessionGrade::Basic) => "引水",
+            (PlayerAction::DrawWater, ProfessionGrade::Advanced) => "引泉",
+            (PlayerAction::DrawWater, ProfessionGrade::Legend) => "天渠引水",
+            (PlayerAction::Intel, ProfessionGrade::Basic) => "情報",
+            (PlayerAction::Intel, ProfessionGrade::Advanced) => "研判",
+            (PlayerAction::Intel, ProfessionGrade::Legend) => "天機參詳",
+            (PlayerAction::Repair, ProfessionGrade::Basic) => "修繕",
+            (PlayerAction::Repair, ProfessionGrade::Advanced) => "加固",
+            (PlayerAction::Repair, ProfessionGrade::Legend) => "鐵壁修復",
+        }
+    }
+
+    pub fn costs_sp(&self) -> bool {
+        !matches!(self, PlayerAction::Rest)
+    }
+
+    pub fn api_key(self) -> &'static str {
+        match self {
+            PlayerAction::Gather => "gather",
+            PlayerAction::Hunt => "hunt",
+            PlayerAction::ChopWood => "chop_wood",
+            PlayerAction::Build => "build",
+            PlayerAction::Rest => "rest",
+            PlayerAction::Explore => "explore",
+            PlayerAction::Mine => "mine",
+            PlayerAction::CarryWater => "carry_water",
+            PlayerAction::DrawWater => "draw_water",
+            PlayerAction::Intel => "intel",
+            PlayerAction::Repair => "repair",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub gender: Gender,
+    pub job: ProfessionSlot,
+    pub stats: Stats,
+    pub max_stats: Stats,
+    pub loop_count: i64,
+    pub max_hp: f64,
+    pub hp: f64,
+    pub sp: u8,
+    pub sp_max: u8,
+    pub mental: f64,
+    #[serde(alias = "mental_stability")]
+    pub stress: f64,
+    pub mental_state: MentalState,
+    pub days_starving: i64,
+    pub days_thirsty: i64,
+    pub alive: bool,
+    pub persona_seed: String,
+    pub soul_digest: String,
+    #[serde(default)]
+    pub worked_today: bool,
+    #[serde(default)]
+    pub rested_today: bool,
+    #[serde(default)]
+    pub heals_used_today: u8,
+    /// 玩家操控的主角：開局無職業，顯示為「主角」。
+    #[serde(default)]
+    pub is_protagonist: bool,
+    #[serde(skip)]
+    pub memory: MemoryLog,
+}
+
+impl Agent {
+    pub fn random(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        gender: Gender,
+        config: &GameConfig,
+        rng: &mut Rng,
+    ) -> Self {
+        let cc = &config.character;
+        let max_hp = rng.float(cc.hp_min, cc.hp_max);
+        let sp_max = rng.int(cc.sp_min as i64, cc.sp_max as i64) as u8;
+        let mut stats = Stats::roll(cc, rng);
+        apply_gender_bonus(&mut stats, gender, cc);
+        let job = ProfessionSlot::none();
+        Self {
+            id: id.into(),
+            name: name.into(),
+            gender,
+            job,
+            stats,
+            max_stats: stats,
+            loop_count: 0,
+            max_hp,
+            hp: max_hp,
+            sp: sp_max,
+            sp_max,
+            mental: 100.0,
+            stress: 0.0,
+            mental_state: MentalState::Stable,
+            days_starving: 0,
+            days_thirsty: 0,
+            alive: true,
+            persona_seed: "沉默而堅韌的倖存者。".to_string(),
+            soul_digest: "（你對之前的輪迴幾乎沒有印象，只有一種說不出的疲憊。）".to_string(),
+            worked_today: false,
+            rested_today: false,
+            heals_used_today: 0,
+            is_protagonist: false,
+            memory: MemoryLog::new(),
+        }
+    }
+
+    /// 開局主角：名稱「我」、五軸全滿配、可執行所有工作。
+    pub fn protagonist(config: &GameConfig) -> Self {
+        let cc = &config.character;
+        let s = cc.protagonist_stat;
+        let stats = Stats {
+            str: s,
+            agi: s,
+            wis: s,
+            sta: s,
+            luk: s,
+        };
+        let max_hp = Self::rng_float(cc.hp_min, cc.hp_max, 42);
+        let sp_max = cc.sp_max;
+        Self {
+            id: PROTAGONIST_ID.to_string(),
+            name: "我".to_string(),
+            gender: Gender::Male,
+            job: ProfessionSlot::none(),
+            stats,
+            max_stats: stats,
+            loop_count: 0,
+            max_hp,
+            hp: max_hp,
+            sp: sp_max,
+            sp_max,
+            mental: 100.0,
+            stress: 0.0,
+            mental_state: MentalState::Stable,
+            days_starving: 0,
+            days_thirsty: 0,
+            alive: true,
+            persona_seed: "你是這座會重置的無人島上，唯一記得「上一局」的人。".to_string(),
+            soul_digest: "（每一輪輪迴都從這裡開始，只有你知道島在磨損一切。）".to_string(),
+            worked_today: false,
+            rested_today: false,
+            heals_used_today: 0,
+            is_protagonist: true,
+            memory: MemoryLog::new(),
+        }
+    }
+
+    fn rng_float(min: f64, max: f64, seed: u32) -> f64 {
+        let mut rng = Rng::new(seed);
+        rng.float(min, max)
+    }
+
+    pub fn with_job(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        gender: Gender,
+        kind: JobKind,
+        tier: u8,
+        config: &GameConfig,
+        rng: &mut Rng,
+    ) -> Self {
+        let mut a = Self::random(id, name, gender, config, rng);
+        a.job = ProfessionSlot::with_job(kind, tier);
+        let label = kind.label();
+        a.persona_seed = format!("一名{}，沉默而堅韌。", label);
+        a
+    }
+
+    pub fn with_persona(mut self, persona: impl Into<String>) -> Self {
+        self.persona_seed = persona.into();
+        self
+    }
+
+    pub fn efficiency(&self, config: &GameConfig) -> f64 {
+        match self.mental_state {
+            MentalState::Stable => config.character.efficiency_stable,
+            MentalState::Strained => config.character.efficiency_strained,
+            MentalState::Shaken => config.character.efficiency_shaken,
+            MentalState::Paranoid | MentalState::Broken => 0.0,
+        }
+    }
+
+    pub fn can_work(&self) -> bool {
+        self.alive && !matches!(self.mental_state, MentalState::Broken)
+    }
+
+    pub fn regen_sp(&mut self, config: &GameConfig, rng: &mut crate::rng::Rng) {
+        let base = config.character.sp_daily_regen;
+        let sta_cap = (self.stats.sta / 5) as i64;
+        let bonus = if sta_cap > 0 {
+            rng.int(0, sta_cap) as u8
+        } else {
+            0
+        };
+        let add = base.saturating_add(bonus);
+        self.sp = self.sp.saturating_add(add).min(self.sp_max);
+        self.worked_today = false;
+        self.rested_today = false;
+        self.heals_used_today = 0;
+    }
+
+    pub fn sync_mental_state(&mut self, config: &GameConfig) {
+        self.mental_state = MentalState::from_mental(self.mental, &config.character);
+    }
+
+    /// 休整效果（不含 rested_today 標記）。
+    pub fn apply_rest(&mut self, config: &GameConfig) {
+        let cc = &config.character;
+        let sta_f = self.stats.sta as f64 / 20.0;
+        let hp = cc.rest_hp_min + (cc.rest_hp_max - cc.rest_hp_min) * sta_f;
+        let mental_gain = cc.rest_mental_min + (cc.rest_mental_max - cc.rest_mental_min) * sta_f;
+        self.hp = (self.hp + hp).min(self.max_hp);
+        self.mental = (self.mental + mental_gain).min(100.0);
+        self.stress = (self.stress - cc.rest_stress_relief).max(0.0);
+        self.sync_mental_state(config);
+    }
+
+    /// 精神崩潰後強制休整一日。
+    pub fn force_rest(&mut self, config: &GameConfig) {
+        self.apply_rest(config);
+        self.rested_today = true;
+        self.worked_today = false;
+    }
+
+    pub fn can_predict(&self, disaster: DisasterType) -> bool {
+        if !self.alive {
+            return false;
+        }
+        if matches!(
+            self.mental_state,
+            MentalState::Broken | MentalState::Paranoid | MentalState::Shaken
+        ) {
+            return false;
+        }
+        self.job.expertise().contains(&disaster)
+    }
+
+    pub fn prediction_reliability(&self) -> f64 {
+        if !self.can_predict(DisasterType::HeavyRain) && !self.can_predict(DisasterType::Earthquake)
+        {
+            // 粗略：若完全無專長仍可能用 mental 算，但 consult 會先擋。
+        }
+        if matches!(self.mental_state, MentalState::Broken) {
+            return 0.0;
+        }
+        let base = self.mental / 100.0;
+        let loop_penalty = (1.0 - 0.08 * self.loop_count as f64).max(0.0);
+        ((base * loop_penalty).max(0.0) * 1000.0).round() / 1000.0
+    }
+
+    pub fn is_doctor(&self) -> bool {
+        self.is_protagonist || self.job.is_medical_healer()
+    }
+
+    /// 是否可執行該工作（崩潰僅休整；主角全工作；其餘依職業解鎖，探索／休整常駐）。
+    pub fn can_do_action(&self, action: PlayerAction) -> bool {
+        if matches!(self.mental_state, MentalState::Broken) {
+            return action == PlayerAction::Rest;
+        }
+        if self.is_protagonist {
+            return self.protagonist_can_do_action(action);
+        }
+        self.job.can_do_action(action)
+    }
+
+    fn protagonist_can_do_action(&self, action: PlayerAction) -> bool {
+        if matches!(action, PlayerAction::Rest | PlayerAction::Explore) {
+            return true;
+        }
+        if action == PlayerAction::Intel && matches!(self.mental_state, MentalState::Paranoid) {
+            return false;
+        }
+        crate::profession::protagonist_work_actions().contains(&action)
+    }
+
+    pub fn action_label(&self, action: PlayerAction) -> &'static str {
+        if self.is_protagonist {
+            action.label_for_grade(crate::profession::ProfessionGrade::from_u8(self.job.grade))
+        } else {
+            action.label_for_grade(self.job.grade_enum())
+        }
+    }
+
+    pub fn job_label(&self) -> String {
+        if self.is_protagonist {
+            crate::profession::protagonist_display(self.job.tier, self.job.grade)
+        } else {
+            self.job.display()
+        }
+    }
+
+    pub fn work_actions_for_client(&self) -> Vec<PlayerAction> {
+        if self.is_protagonist {
+            crate::profession::protagonist_work_actions()
+        } else {
+            self.job.work_actions()
+        }
+    }
+
+    pub fn is_medical_healer(&self) -> bool {
+        self.is_doctor()
+    }
+}
+
+/// 前端快照：附帶可執行工作與分級按鈕文案。
+pub fn agent_client_value(agent: &Agent) -> serde_json::Value {
+    let mut v = serde_json::to_value(agent).expect("agent json");
+    let Some(obj) = v.as_object_mut() else {
+        return v;
+    };
+    let work = agent.work_actions_for_client();
+    obj.insert(
+        "work_actions".into(),
+        serde_json::to_value(&work).expect("work_actions"),
+    );
+    let mut labels = serde_json::Map::new();
+    for action in work {
+        labels.insert(
+            action.api_key().into(),
+            serde_json::Value::String(agent.action_label(action).to_string()),
+        );
+    }
+    obj.insert("action_labels".into(), serde_json::Value::Object(labels));
+    obj.insert(
+        "job_display".into(),
+        serde_json::Value::String(agent.job_label()),
+    );
+    v
+}
+
+fn apply_gender_bonus(stats: &mut Stats, gender: Gender, cc: &CharacterConfig) {
+    let bonus = cc.gender_stat_bonus;
+    if bonus == 0 {
+        return;
+    }
+    let cap = cc.stat_cap;
+    match gender {
+        Gender::Male => stats.str = stats.str.saturating_add(bonus).min(cap),
+        Gender::Female => stats.agi = stats.agi.saturating_add(bonus).min(cap),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DisasterPlan {
+    pub cycle: i64,
+    pub disaster_day: i64,
+    pub disaster_type: DisasterType,
+    pub omen_lead: i64,
+    pub triggered: bool,
+}
+
+impl DisasterPlan {
+    pub fn in_omen_window(&self, day: i64) -> bool {
+        day >= self.disaster_day - self.omen_lead && day < self.disaster_day
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Fortification {
+    pub current: f64,
+    pub max: f64,
+}
+
+impl Fortification {
+    /// 增加工事值；若超過容量則同步擴充上限。
+    pub fn add(&mut self, gain: f64) {
+        self.current += gain;
+        if self.current > self.max {
+            self.max = self.current;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Resources {
+    pub food: f64,
+    pub water: f64,
+    pub wood: f64,
+    pub stone: f64,
+    pub fortification: Fortification,
+}
+
+impl Resources {
+    pub fn from_config(cfg: &GameConfig) -> Self {
+        let e = &cfg.economy;
+        Self {
+            food: e.start_food,
+            water: e.start_water,
+            wood: e.start_wood,
+            stone: e.start_stone,
+            fortification: Fortification {
+                current: 0.0,
+                max: e.fort_start_max,
+            },
+        }
+    }
+}
+
+impl Default for Resources {
+    fn default() -> Self {
+        Self::from_config(&GameConfig::default())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Inventory {
+    pub herbs: f64,
+    pub hp_potions: u32,
+    pub sp_potions: u32,
+    pub enhancement_potions: u32,
+    pub stability_potions: u32,
+    pub revival_items: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Facilities {
+    pub farms: u32,
+    pub reservoirs: u32,
+    pub sawmills: u32,
+    pub greenhouses: u32,
+    #[serde(default)]
+    pub tcm_clinics: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MineShaft {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PassiveRates {
+    pub food: f64,
+    pub water: f64,
+    pub wood: f64,
+    pub stone: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourcePassiveLine {
+    pub facility: f64,
+    pub direct: f64,
+    pub bonus_pct: f64,
+    pub total: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profession: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TcmPassiveLine {
+    pub clinics: u32,
+    pub doctors: u32,
+    pub daily_slots: u32,
+    pub herb_per_hp: f64,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PassiveBreakdown {
+    pub food: ResourcePassiveLine,
+    pub water: ResourcePassiveLine,
+    pub wood: ResourcePassiveLine,
+    pub stone: ResourcePassiveLine,
+    pub herbs: ResourcePassiveLine,
+    pub tcm: TcmPassiveLine,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ExplorationState {
+    pub rivers_unlocked: u32,
+    pub mines_unlocked: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LifeSkills {
+    /// 玩家投資的治療生活技能等級（上限 = 存活醫師數）
+    pub medical_upgrade: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GameState {
+    pub current_day: i64,
+    pub loop_index: i64,
+    pub agents: Vec<Agent>,
+    pub schedule: Vec<DisasterPlan>,
+    pub resources: Resources,
+    pub inventory: Inventory,
+    pub facilities: Facilities,
+    pub mine_shafts: Vec<MineShaft>,
+    pub exploration: ExplorationState,
+    pub life_skills: LifeSkills,
+    #[serde(default)]
+    pub passive_rates: PassiveRates,
+    #[serde(default)]
+    pub weather: Weather,
+    /// 本局已用過的姓名（含陣亡／放逐），避免重複與性別錯配。
+    #[serde(default)]
+    pub used_names: HashSet<String>,
+    /// 主角陣亡後遊戲結束（不自動輪迴復活；僅復活道具可解除）。
+    #[serde(default)]
+    pub game_over: bool,
+}
+
+impl GameState {
+    pub fn new(agents: Vec<Agent>, config: &GameConfig) -> Self {
+        let used_names: HashSet<String> = agents.iter().map(|a| a.name.clone()).collect();
+        let mut state = Self {
+            current_day: 1,
+            loop_index: 0,
+            agents,
+            schedule: Vec::new(),
+            resources: Resources::from_config(config),
+            inventory: Inventory::default(),
+            facilities: Facilities::default(),
+            mine_shafts: Vec::new(),
+            exploration: ExplorationState::default(),
+            life_skills: LifeSkills::default(),
+            passive_rates: PassiveRates::default(),
+            weather: Weather::random(&mut Rng::new(7)),
+            used_names,
+            game_over: false,
+        };
+        state.recompute_passive_rates(config);
+        state
+    }
+
+    pub fn register_name(&mut self, name: String) {
+        self.used_names.insert(name);
+    }
+
+    pub fn living_indices(&self) -> Vec<usize> {
+        self.agents
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.alive)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn living_count(&self) -> usize {
+        self.agents.iter().filter(|a| a.alive).count()
+    }
+
+    pub fn disaster_index_for_day(&self, day: i64) -> Option<usize> {
+        self.schedule.iter().position(|p| p.disaster_day == day)
+    }
+
+    pub fn alive_doctors(&self) -> u32 {
+        self.agents
+            .iter()
+            .filter(|a| a.alive && a.is_doctor())
+            .count() as u32
+    }
+
+    pub fn max_tier_among_line(&self, line: BaseLine) -> Option<u8> {
+        self.agents
+            .iter()
+            .filter(|a| a.alive && a.job.line == Some(line))
+            .map(|a| a.job.tier.saturating_add(a.job.grade.saturating_mul(2)))
+            .max()
+    }
+
+    pub fn profession_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
+        match self.max_tier_among_line(line) {
+            Some(t) => {
+                1.0 + config.profession.tier_output_bonus_per_level * (t as f64 + 1.0)
+            }
+            None => 1.0,
+        }
+    }
+
+    pub fn profession_bonus_label(&self, line: BaseLine) -> Option<String> {
+        let mut best: Option<(u8, &ProfessionSlot)> = None;
+        for a in self.agents.iter().filter(|a| a.alive) {
+            if a.job.line != Some(line) {
+                continue;
+            }
+            let score = a.job.tier.saturating_add(a.job.grade.saturating_mul(2));
+            if best.map(|(t, _)| score > t).unwrap_or(true) {
+                best = Some((score, &a.job));
+            }
+        }
+        best.map(|(_, slot)| slot.display())
+    }
+
+    fn resource_passive_line(
+        &self,
+        config: &GameConfig,
+        facility: f64,
+        direct: f64,
+        line: BaseLine,
+    ) -> ResourcePassiveLine {
+        let base = facility + direct;
+        let mul = self.profession_multiplier(config, line);
+        ResourcePassiveLine {
+            facility,
+            direct,
+            bonus_pct: ((mul - 1.0) * 100.0).round(),
+            total: base * mul,
+            profession: self.profession_bonus_label(line),
+        }
+    }
+
+    pub fn passive_breakdown(&self, config: &GameConfig) -> PassiveBreakdown {
+        let e = &config.economy;
+        let f = &self.facilities;
+        let doctors = self.alive_doctors();
+        let clinics = f.tcm_clinics;
+        PassiveBreakdown {
+            food: self.resource_passive_line(
+                config,
+                f.farms as f64 * e.passive_food_per_farm,
+                0.0,
+                BaseLine::Farmer,
+            ),
+            water: self.resource_passive_line(
+                config,
+                f.reservoirs as f64 * e.passive_water_per_reservoir,
+                self.exploration.rivers_unlocked as f64 * e.passive_water_per_river,
+                BaseLine::Water,
+            ),
+            wood: self.resource_passive_line(
+                config,
+                f.sawmills as f64 * e.passive_wood_per_sawmill,
+                0.0,
+                BaseLine::Lumberjack,
+            ),
+            stone: self.resource_passive_line(
+                config,
+                self.mine_shafts.len() as f64 * e.passive_stone_per_mine_shaft,
+                0.0,
+                BaseLine::Miner,
+            ),
+            herbs: ResourcePassiveLine {
+                facility: f.greenhouses as f64 * e.passive_herbs_per_greenhouse,
+                direct: 0.0,
+                bonus_pct: 0.0,
+                total: f.greenhouses as f64 * e.passive_herbs_per_greenhouse,
+                profession: None,
+            },
+            tcm: TcmPassiveLine {
+                clinics,
+                doctors,
+                daily_slots: if clinics > 0 { doctors } else { 0 },
+                herb_per_hp: 1.0,
+                enabled: clinics > 0 && doctors > 0,
+            },
+        }
+    }
+
+    pub fn tcm_daily_heal_slots(&self) -> u32 {
+        if self.facilities.tcm_clinics == 0 {
+            return 0;
+        }
+        self.alive_doctors()
+    }
+
+    pub fn medical_skill_max(&self) -> u32 {
+        self.alive_doctors()
+    }
+
+    pub fn medical_skill_effective(&self) -> u32 {
+        self.life_skills
+            .medical_upgrade
+            .min(self.medical_skill_max())
+    }
+
+    pub fn recompute_passive_rates(&mut self, config: &GameConfig) {
+        let breakdown = self.passive_breakdown(config);
+        self.passive_rates = PassiveRates {
+            food: breakdown.food.total,
+            water: breakdown.water.total,
+            wood: breakdown.wood.total,
+            stone: breakdown.stone.total,
+        };
+    }
+
+    /// 每日淨變化（被動產出 − 消耗），供 UI 顯示。
+    pub fn daily_resource_delta(&self, config: &GameConfig) -> PassiveRates {
+        let pop = self.living_count() as f64;
+        let e = &config.economy;
+        let w = &config.weather;
+        let pr = &self.passive_rates;
+        let farm_water = self.facilities.farms as f64 * e.farm_water_per_day;
+        PassiveRates {
+            food: pr.food - pop * e.food_per_capita * self.weather.food_consumption_mult(w),
+            water: pr.water
+                - pop * e.water_per_capita * self.weather.water_consumption_mult(w)
+                - farm_water,
+            wood: pr.wood - e.wood_decay_per_day,
+            stone: pr.stone,
+        }
+    }
+
+    pub fn passive_herb_rate(&self, config: &GameConfig) -> f64 {
+        self.facilities.greenhouses as f64 * config.economy.passive_herbs_per_greenhouse
+    }
+
+    pub fn daily_herb_delta(&self, config: &GameConfig) -> f64 {
+        self.passive_herb_rate(config) - self.tcm_daily_heal_slots() as f64
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DayReport {
+    pub day: i64,
+    pub omens: Vec<String>,
+    pub disaster: Option<String>,
+    pub casualties: Vec<String>,
+    /// 天災中倖存但受傷者。
+    #[serde(default)]
+    pub injuries: Vec<String>,
+    pub breakdowns: Vec<String>,
+    pub volcano: bool,
+    pub loop_ended: bool,
+    /// 主角陣亡，本局結束（非火山輪迴）。
+    #[serde(default)]
+    pub game_over: bool,
+    #[serde(default)]
+    pub events: Vec<String>,
+    /// 天災播報（逐行顯示於聊天區）。
+    #[serde(default)]
+    pub disaster_effects: Vec<String>,
+}

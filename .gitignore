@@ -1,0 +1,26 @@
+# --- Rust (server) ---
+/server/target/
+**/*.rs.bk
+
+# --- Node / Angular (client) ---
+node_modules/
+**/node_modules/
+/client/dist/
+/client/.angular/
+
+# --- env / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- saves (跨局存檔) ---
+saves/
+*.save.json
+
+# --- logs ---
+*.log
+
+# --- editor / OS ---
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,19 @@
+@if (game.gameOver()) {
+  <div class="backdrop">
+    <div class="panel">
+      <h2>💀 Game Over</h2>
+      <p class="lead">主角陣亡，本局結束。</p>
+      <p class="sub">
+        不會自動輪迴復活。若有復活道具，可復活主角繼續；夥伴需另行使用復活道具。
+      </p>
+      <div class="actions">
+        @if (game.canReviveProtagonist()) {
+          <button type="button" class="primary" (click)="game.reviveProtagonist()">
+            使用復活道具復活主角
+          </button>
+        }
+        <button type="button" (click)="newGame()">開始新局</button>
+      </div>
+    </div>
+  </div>
+}

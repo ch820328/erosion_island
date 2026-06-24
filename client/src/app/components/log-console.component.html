@@ -1,0 +1,22 @@
+<div class="console">
+  <div class="header">🔥 營火聊天 / 朝會</div>
+  <div #body class="body scroll-y" (scroll)="onScroll()">
+    @for (m of messages; track trackMsg(m, $index)) {
+      @if (m.banner) {
+        <div class="banner" [class]="m.banner">{{ m.text }}</div>
+      } @else {
+        <div class="line">
+          <span class="who">{{ m.name }}：</span>
+          <span class="text">{{ m.text }}</span>
+          @if (m.streaming) {
+            <span class="cursor">▍</span>
+          }
+        </div>
+      }
+    }
+    @if (messages.length === 0) {
+      <div class="empty">（尚無對話。推進日子或與夥伴閒聊。）</div>
+    }
+    <div #anchor class="scroll-anchor"></div>
+  </div>
+</div>

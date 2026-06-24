@@ -1,0 +1,5 @@
+# Rust 沒有官方 LTS 通道；stable 即生產建議通道。
+# 鎖定 stable 確保團隊與 CI 使用一致的穩定工具鏈。
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
