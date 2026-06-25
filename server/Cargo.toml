@@ -30,7 +30,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 dotenvy = "0.15"
 tracing = "0.1"
 tracing-subscriber = "0.3"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v7", "std"] }
 toml = "0.8"
 
 [profile.dev]

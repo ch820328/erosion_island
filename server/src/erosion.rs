@@ -25,35 +25,30 @@ impl StrainEvent {
     }
 }
 
-/// 套用一次局內創傷事件，回傳是否「在此刻觸發崩潰」。
+/// 套用一次局內創傷事件，回傳是否「在此刻觸發偏執／崩潰」。
 pub fn apply_strain(agent: &mut Agent, event: StrainEvent, config: &GameConfig) -> bool {
     if !agent.alive {
         return false;
     }
-    let was_broken = matches!(agent.mental_state, MentalState::Broken);
+    let prev = agent.mental_state;
     agent.mental = (agent.mental - event.amount(config)).max(0.0);
     agent.stress = (agent.stress + event.amount(config) * 0.5).min(100.0);
-    agent.sync_mental_state(config);
 
-    let was_functional = !matches!(agent.mental_state, MentalState::Broken);
+    let crossed_breakdown = agent.mental < config.erosion.breakdown_threshold
+        && !matches!(prev, MentalState::Broken | MentalState::Paranoid);
 
-    if agent.mental < config.erosion.breakdown_threshold && was_functional {
-        agent.mental_state = if agent.loop_count >= 3 {
-            MentalState::Broken
+    if crossed_breakdown {
+        if agent.loop_count >= 3 {
+            agent.mental_state = MentalState::Broken;
+            agent.force_rest(config);
         } else {
-            MentalState::Paranoid
-        };
+            agent.apply_paranoid_rest(config);
+        }
+    } else {
+        agent.sync_mental_state(config);
     }
 
-    let now_broken = matches!(agent.mental_state, MentalState::Broken);
-    if now_broken && !was_broken {
-        agent.force_rest(config);
-    }
-
-    now_broken && !was_broken
-        || (agent.mental < config.erosion.breakdown_threshold
-            && was_functional
-            && !matches!(agent.mental_state, MentalState::Broken))
+    crossed_breakdown
 }
 
 /// 局結束時對「參與過本局的 AI」永久套用跨局大磨損，並重置為下一局起點。
@@ -61,7 +56,8 @@ pub fn apply_loop_erosion(agent: &mut Agent, config: &GameConfig) {
     let decay = 1.0 - config.erosion.loop_decay;
     agent.loop_count += 1;
     agent.max_hp *= decay;
-    agent.max_stats = decay_stats(agent.max_stats, decay, config.character.stat_cap);
+    let cap = agent.stat_cap(config);
+    agent.max_stats = decay_stats(agent.max_stats, decay, cap);
     agent.stats = cap_stats_to(agent.stats, agent.max_stats);
 
     agent.hp = agent.max_hp;
@@ -132,12 +128,11 @@ mod tests {
         let cfg = GameConfig::default();
         let mut a = agent();
         a.mental = 40.0;
+        let after_strain = 40.0 - cfg.erosion.strain_disaster_injury;
         let broke = apply_strain(&mut a, StrainEvent::DisasterInjury, &cfg);
         assert!(broke);
-        assert!(matches!(
-            a.mental_state,
-            MentalState::Broken | MentalState::Paranoid
-        ));
+        assert!(a.rested_today);
+        assert!((a.mental - (after_strain + 20.0)).abs() < 1e-6);
     }
 
     #[test]

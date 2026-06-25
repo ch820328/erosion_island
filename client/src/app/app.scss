@@ -79,12 +79,22 @@ button:disabled:hover {
   background: #3a4a3f;
 }
 
+button.new-game.confirm {
+  border-color: #c8553d;
+  background: #c8553d;
+  color: #fff;
+}
+
+button.new-game.confirm:hover {
+  background: #d9654d;
+}
+
 .grid {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 34%) minmax(0, 1fr) minmax(0, 28%);
+  grid-template-columns: minmax(0, 27%) minmax(0, 2.1fr) minmax(0, 22%);
   gap: 16px;
   align-items: stretch;
   overflow: hidden;
@@ -116,6 +126,19 @@ section {
   max-height: 100%;
 }
 
+aside.roster-aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+aside.scroll-y {
+  display: flex;
+  flex-direction: column;
+}
+
 h2 {
   font-size: 12px;
   color: #e8e1d5b3;
@@ -125,9 +148,18 @@ h2 {
 
 .aside-head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
+  flex-shrink: 0;
+}
+
+.aside-head h2 {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
 }
 
 .roster-row {
@@ -142,7 +174,13 @@ h2 {
   min-width: 0;
 }
 
-.explore-all-btn {
+.roster-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.roster-action-btn {
   flex-shrink: 0;
   font-size: 10px;
   padding: 3px 8px;
@@ -154,12 +192,22 @@ h2 {
   white-space: nowrap;
 }
 
-.explore-all-btn:hover:not(:disabled) {
+.roster-action-btn.smart {
+  border-color: #34d39944;
+  background: #1f3a2f;
+}
+
+.roster-action-btn:hover:not(:disabled) {
   background: #3a4a5f;
   border-color: #60a5fa88;
 }
 
-.explore-all-btn:disabled {
+.roster-action-btn.smart:hover:not(:disabled) {
+  background: #2a4a3f;
+  border-color: #34d39988;
+}
+
+.roster-action-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -222,24 +270,47 @@ h2 {
 }
 
 .agent-grid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px 6px;
+  gap: 3px 4px;
   align-items: start;
+  align-content: start;
+  overflow: visible;
+}
+
+/* 僅收窄卡片寬度（約 10%），不壓縮內部高度 */
+.roster-aside .agent-cell {
+  width: 90%;
+  max-width: 90%;
+  justify-self: center;
+  min-width: 0;
+  overflow: visible;
+  position: relative;
+  z-index: 0;
 }
 
 .agent-cell {
   min-width: 0;
   max-width: 100%;
+  overflow: visible;
+  position: relative;
+  z-index: 0;
+}
+
+.agent-cell:has(.act:hover),
+.agent-cell:has(.heal:hover) {
+  z-index: 5;
 }
 
 .dead-tag {
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 2px;
+  font-size: 10px;
   color: #c8553d;
 }
 
-main {
+main.center-column {
   height: 100%;
   max-height: 100%;
   min-height: 0;
@@ -249,10 +320,41 @@ main {
   gap: 8px;
 }
 
-.protagonist-block {
+.protagonist-header {
   flex-shrink: 0;
-  width: 100%;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.protagonist-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.protagonist-block {
+  min-width: 0;
+}
+
+.protagonist-tools {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 1.6em;
+}
+
+.protagonist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.protagonist-tools .items-strip {
+  justify-content: flex-start;
 }
 
 .protagonist-label {
@@ -267,7 +369,7 @@ main {
   min-width: 0;
 }
 
-main app-log-console {
+main.center-column app-log-console {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -365,4 +467,35 @@ main app-log-console {
   background: linear-gradient(90deg, #4a6a5f, #34d399);
   transition: width 0.3s ease;
   min-width: 0;
+}
+
+.fort-actions {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.fort-btn {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid #3a4a3f;
+  background: #1a2420;
+  color: #e8e1d5;
+  cursor: pointer;
+}
+
+.fort-btn:hover:not(:disabled) {
+  background: #2a3a32;
+  border-color: #34d39966;
+}
+
+.fort-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fort-repair:hover:not(:disabled) {
+  border-color: #60a5fa66;
 }

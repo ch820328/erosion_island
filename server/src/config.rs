@@ -18,6 +18,8 @@ pub struct GameConfig {
     pub healing: HealingConfig,
     pub erosion: ErosionConfig,
     #[serde(default)]
+    pub shop: ShopConfig,
+    #[serde(default)]
     pub weather: WeatherConfig,
     #[serde(default)]
     pub narrative: NarrativeConfig,
@@ -32,6 +34,7 @@ impl Default for GameConfig {
             profession: ProfessionConfig::default(),
             healing: HealingConfig::default(),
             erosion: ErosionConfig::default(),
+            shop: ShopConfig::default(),
             weather: WeatherConfig::default(),
             narrative: NarrativeConfig::default(),
         }
@@ -141,15 +144,25 @@ pub struct EconomyConfig {
     /// 手動工作基礎產量（@tune）
     pub gather_food_base: f64,
     pub hunt_food_base: f64,
+    pub ranch_food_base: f64,
+    /// 品級 0/1/2 工作基礎產量（再疊能力與幸運）
+    pub work_grade_base_0: f64,
+    pub work_grade_base_1: f64,
+    pub work_grade_base_2: f64,
     pub chop_wood_base: f64,
     pub mine_stone_base: f64,
     pub carry_water_base: f64,
     pub draw_water_base: f64,
-    /// 建造防禦（舊版工事，逐步遷移）
+    pub herbalism_base: f64,
+    /// @deprecated
     pub build_wood_cost: f64,
+    /// @deprecated
     pub build_fort_gain: f64,
-    pub engineer_fort_multiplier: f64,
     pub fort_start_max: f64,
+    /// 修繕：木材、石材各付 base × 2^level，恢復同值
+    pub fort_repair_base: f64,
+    /// 升級工事：四資源各付 base × 2^level
+    pub fort_upgrade_base_cost: f64,
     /// 設施每日被動產出（每座 +N）
     pub passive_food_per_farm: f64,
     /// 每座農田每日灌溉耗水
@@ -171,6 +184,10 @@ pub struct EconomyConfig {
     pub greenhouse_stone_cost: f64,
     pub tcm_clinic_wood_cost: f64,
     pub tcm_clinic_stone_cost: f64,
+    /// 精神科診所：每日全隊精神 +N（每座）
+    pub game_room_wood_cost: f64,
+    pub game_room_stone_cost: f64,
+    pub game_room_mental_per_day: f64,
     /// 探索資源量 = 對口工作 base × 此比例 × U(0.5,1)（低於專職單次）
     pub explore_resource_scale: f64,
     /// 探索「有所收穫」物資範圍（legacy，未使用）
@@ -188,6 +205,16 @@ pub struct EconomyConfig {
     pub facility_cost_scale_per_build: f64,
 }
 
+impl EconomyConfig {
+    pub fn work_grade_base(&self, grade: u8) -> f64 {
+        match grade.min(2) {
+            0 => self.work_grade_base_0,
+            1 => self.work_grade_base_1,
+            _ => self.work_grade_base_2,
+        }
+    }
+}
+
 impl Default for EconomyConfig {
     fn default() -> Self {
         Self {
@@ -200,14 +227,20 @@ impl Default for EconomyConfig {
             wood_decay_per_day: 0.5,
             gather_food_base: 4.0,
             hunt_food_base: 7.0,
+            ranch_food_base: 5.0,
+            work_grade_base_0: 1.0,
+            work_grade_base_1: 2.0,
+            work_grade_base_2: 4.0,
             chop_wood_base: 6.0,
             mine_stone_base: 4.0,
             carry_water_base: 4.0,
             draw_water_base: 7.0,
+            herbalism_base: 3.0,
             build_wood_cost: 5.0,
             build_fort_gain: 15.0,
-            engineer_fort_multiplier: 1.6,
             fort_start_max: 200.0,
+            fort_repair_base: 10.0,
+            fort_upgrade_base_cost: 500.0,
             passive_food_per_farm: 1.0,
             farm_water_per_day: 1.0,
             passive_water_per_reservoir: 1.0,
@@ -226,6 +259,9 @@ impl Default for EconomyConfig {
             greenhouse_stone_cost: 5.0,
             tcm_clinic_wood_cost: 8.0,
             tcm_clinic_stone_cost: 7.0,
+            game_room_wood_cost: 8.0,
+            game_room_stone_cost: 7.0,
+            game_room_mental_per_day: 1.0,
             explore_resource_scale: 0.35,
             explore_food_min: 2.0,
             explore_food_max: 5.0,
@@ -246,14 +282,21 @@ impl Default for EconomyConfig {
 // 角色屬性（docs/05 §2）
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn default_stat_caps_by_tier() -> Vec<u8> {
+    vec![20, 30, 40, 50, 65, 80, 95, 110, 130, 150, 200]
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CharacterConfig {
     pub hp_min: f64,
     pub hp_max: f64,
     pub sp_min: u8,
     pub sp_max: u8,
-    pub sp_daily_regen: u8,
-    pub stat_cap: u8,
+    /// 精神每降一級，每日 SP 恢復減少值（安定=回滿 sp_max）
+    pub sp_mental_regen_penalty: u8,
+    /// 各階能力上限（0 階起）；超出 max_tier 時用最後一檔
+    #[serde(default = "default_stat_caps_by_tier")]
+    pub stat_caps_by_tier: Vec<u8>,
     pub stat_roll_min: u8,
     pub stat_roll_max: u8,
     /// 精神區間閾值（mental 0~100）
@@ -272,7 +315,10 @@ pub struct CharacterConfig {
     pub rest_mental_min: f64,
     pub rest_mental_max: f64,
     pub rest_stress_relief: f64,
-    /// 挨餓／脫水
+    /// 挨餓或缺水：每日每人 HP 扣除（精神歸 0）
+    #[serde(default = "default_deprivation_hp_loss")]
+    pub deprivation_hp_loss: f64,
+    /// 挨餓／脫水（保留：日誌／記憶用）
     pub starvation_days: i64,
     pub thirst_breakdown_days: i64,
     /// 性別微調：男 +str、女 +agi（0 = 關閉）
@@ -286,12 +332,12 @@ pub struct CharacterConfig {
 impl Default for CharacterConfig {
     fn default() -> Self {
         Self {
-            hp_min: 30.0,
+            hp_min: 50.0,
             hp_max: 100.0,
-            sp_min: 3,
-            sp_max: 10,
-            sp_daily_regen: 3,
-            stat_cap: 20,
+            sp_min: 5,
+            sp_max: 12,
+            sp_mental_regen_penalty: 2,
+            stat_caps_by_tier: default_stat_caps_by_tier(),
             stat_roll_min: 8,
             stat_roll_max: 14,
             mental_stable_min: 70.0,
@@ -307,12 +353,29 @@ impl Default for CharacterConfig {
             rest_mental_min: 10.0,
             rest_mental_max: 15.0,
             rest_stress_relief: 15.0,
+            deprivation_hp_loss: 30.0,
             starvation_days: 3,
             thirst_breakdown_days: 3,
             gender_stat_bonus: 1,
             protagonist_stat: 15,
-            max_survivors: 16,
+            max_survivors: 36,
         }
+    }
+}
+
+impl CharacterConfig {
+    /// 該職業階的能力上限。
+    pub fn stat_cap_for_tier(&self, tier: u8) -> u8 {
+        let idx = tier as usize;
+        if idx < self.stat_caps_by_tier.len() {
+            self.stat_caps_by_tier[idx]
+        } else {
+            self.stat_caps_by_tier.last().copied().unwrap_or(200)
+        }
+    }
+
+    pub fn max_stat_cap(&self) -> u8 {
+        self.stat_caps_by_tier.last().copied().unwrap_or(200)
     }
 }
 
@@ -322,16 +385,33 @@ impl Default for CharacterConfig {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProfessionConfig {
-    /// 無職業者「悟職業」機率（0.0005 = 0.05%）
+    /// @deprecated 悟職業已併入野外遭遇，與徵人同機率
+    #[serde(default)]
     pub job_discovery_chance: f64,
-    /// 對口工作升階／升等機率（0.001 = 0.1%）
+    /// 升等機率 = 當前階 × 此係數（0.0001 = 每階 0.01%）
+    #[serde(default = "default_grade_up_per_tier")]
+    pub grade_up_chance_per_tier: f64,
+    /// @deprecated 舊版固定升等機率
+    #[serde(default)]
+    pub grade_up_chance: f64,
+    /// 升階機率 = 當前階 × 此係數（0.001 = 每階 0.1%）
+    #[serde(default = "default_tier_up_per_tier")]
+    pub tier_up_chance_per_tier: f64,
+    /// @deprecated 舊版統一機率
+    #[serde(default)]
     pub promote_chance: f64,
     /// 升階基礎機率（0.0001 = 0.01%，舊版保留）
     pub tier_base_chance: f64,
     /// 每 10 次對口工作 +此機率
     pub tier_chance_per_10_actions: f64,
-    /// 對口工作幾次後保底升階
+    /// @deprecated 請用 tier_pity_counts
     pub tier_pity_count: u32,
+    /// 升階保底：index = 當前 tier，達次數必升一階（更高 tier 沿用末項）
+    #[serde(default = "default_tier_pity_counts")]
+    pub tier_pity_counts: Vec<u32>,
+    /// 升品保底：index = 當前 grade，達次數必升一品（更高 grade 沿用末項）
+    #[serde(default = "default_grade_pity_counts")]
+    pub grade_pity_counts: Vec<u32>,
     pub max_tier: u8,
     /// 升階專項成長： (spec_growth_base_min + spec_growth_n_mul × N)% ～ (spec_growth_base_max + …)%
     pub spec_growth_base_min: f64,
@@ -347,8 +427,13 @@ pub struct ProfessionConfig {
     pub spawn_tier2: f64,
     pub spawn_tier3: f64,
     pub spawn_tier4: f64,
-    /// 職業階級產量加成：有對口職業時 +N×(階+1)，0 階 = +10%
+    /// 職業階級產量加成：有對口職業時 +N×(階+1)，0 階 = +10%（主動本職工作）
     pub tier_output_bonus_per_level: f64,
+    /// 設施被動產出：每階 +N%（0 階 0%），上限见 facility_bonus_pct_max
+    #[serde(default = "default_facility_bonus_pct_per_tier")]
+    pub facility_bonus_pct_per_tier: f64,
+    #[serde(default = "default_facility_bonus_pct_max")]
+    pub facility_bonus_pct_max: f64,
     /// 主角升等最高品階（0=主角 … 4=救世主，共五階段）
     #[serde(default = "default_protagonist_max_grade")]
     pub protagonist_max_grade: u8,
@@ -358,15 +443,55 @@ fn default_protagonist_max_grade() -> u8 {
     4
 }
 
+fn default_grade_up_per_tier() -> f64 {
+    0.0001
+}
+
+fn default_tier_up_per_tier() -> f64 {
+    0.001
+}
+
+fn default_facility_bonus_pct_per_tier() -> f64 {
+    5.0
+}
+
+fn default_facility_bonus_pct_max() -> f64 {
+    30.0
+}
+
+fn default_tier_pity_counts() -> Vec<u32> {
+    (1..=10).map(|n| n * 100).collect()
+}
+
+fn default_grade_pity_counts() -> Vec<u32> {
+    vec![3000, 10_000]
+}
+
+fn pity_threshold(counts: &[u32], index: u8) -> u32 {
+    if counts.is_empty() {
+        return u32::MAX;
+    }
+    let idx = index as usize;
+    counts
+        .get(idx)
+        .copied()
+        .unwrap_or_else(|| *counts.last().unwrap())
+}
+
 impl Default for ProfessionConfig {
     fn default() -> Self {
         Self {
-            job_discovery_chance: 0.01,
-            promote_chance: 0.001,
+            job_discovery_chance: 0.0,
+            grade_up_chance_per_tier: 0.0001,
+            grade_up_chance: 0.0,
+            tier_up_chance_per_tier: 0.001,
+            promote_chance: 0.0,
             tier_base_chance: 0.0001,
             tier_chance_per_10_actions: 0.0001,
             tier_pity_count: 500,
-            max_tier: 5,
+            tier_pity_counts: default_tier_pity_counts(),
+            grade_pity_counts: default_grade_pity_counts(),
+            max_tier: 10,
             spec_growth_base_min: 30.0,
             spec_growth_base_max: 50.0,
             spec_growth_n_mul: 10.0,
@@ -374,17 +499,24 @@ impl Default for ProfessionConfig {
             other_growth_max: 30.0,
             spawn_none: 0.90,
             spawn_tier0: 0.09,
-            spawn_tier1: 0.009,
-            spawn_tier2: 0.0009,
-            spawn_tier3: 0.00009,
-            spawn_tier4: 0.00001,
+            spawn_tier1: 0.005,
+            spawn_tier2: 0.005,
+            spawn_tier3: 0.0,
+            spawn_tier4: 0.0,
             tier_output_bonus_per_level: 0.10,
+            facility_bonus_pct_per_tier: 5.0,
+            facility_bonus_pct_max: 30.0,
             protagonist_max_grade: 4,
         }
     }
 }
 
 impl ProfessionConfig {
+    /// 設施被動加成 %：0 階 0%、1 階 5% … 6 階及以上 30%。
+    pub fn facility_bonus_pct(&self, tier: u8) -> f64 {
+        ((tier as f64) * self.facility_bonus_pct_per_tier).min(self.facility_bonus_pct_max)
+    }
+
     /// 新階 N 的專項加成 % 區間 [min, max]。
     pub fn spec_growth_range(&self, tier: u8) -> (f64, f64) {
         let n = tier as f64;
@@ -392,6 +524,39 @@ impl ProfessionConfig {
             self.spec_growth_base_min + self.spec_growth_n_mul * n,
             self.spec_growth_base_max + self.spec_growth_n_mul * n,
         )
+    }
+
+    /// 升等判定機率：用 (tier+1)×係數（0 階時晉等為 0.01%）。
+    pub fn grade_up_roll_chance(&self, tier: u8) -> f64 {
+        (tier as f64 + 1.0) * self.grade_up_chance_per_tier
+    }
+
+    /// UI 顯示：當前 tier 對應升等機率（0 階 = 0%，10 階 = 0.1%）。
+    pub fn grade_up_display_chance(&self, tier: u8) -> f64 {
+        tier.min(self.max_tier) as f64 * self.grade_up_chance_per_tier
+    }
+
+    /// 升階判定機率：由 tier 晉至 tier+1 時用 (tier+1)×係數（0→1 階為 0.1%）。
+    pub fn tier_up_roll_chance(&self, tier: u8) -> f64 {
+        if tier >= self.max_tier {
+            return 0.0;
+        }
+        (tier as f64 + 1.0) * self.tier_up_chance_per_tier
+    }
+
+    /// UI 顯示：當前 tier 對應機率（0 階 = 0%，10 階 = 1%）。
+    pub fn tier_up_display_chance(&self, tier: u8) -> f64 {
+        tier.min(self.max_tier) as f64 * self.tier_up_chance_per_tier
+    }
+
+    /// 當前 tier 升下一階所需對口工作次數（保底）。
+    pub fn tier_pity_threshold(&self, tier: u8) -> u32 {
+        pity_threshold(&self.tier_pity_counts, tier)
+    }
+
+    /// 當前 grade 升下一品所需對口工作次數（保底）。
+    pub fn grade_pity_threshold(&self, grade: u8) -> u32 {
+        pity_threshold(&self.grade_pity_counts, grade)
     }
 
     /// 當次對口工作升階機率（含遞增，不含保底）。
@@ -407,16 +572,9 @@ impl ProfessionConfig {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HealingConfig {
-    /// 治療生活技能每級 +N 治療量（0.10 = +10%）
-    pub medical_skill_per_level: f64,
     /// 單次治療量隨機倍率區間（對 √wis 結果）
     pub heal_roll_min: f64,
     pub heal_roll_max: f64,
-    /// 發起治療的醫師每階 +N
-    pub doctor_tier_heal_bonus: f64,
-    /// 升級治療生活技能耗材（方案 A）
-    pub medical_skill_upgrade_wood: f64,
-    pub medical_skill_upgrade_herb: f64,
     pub hp_potion_min: f64,
     pub hp_potion_max: f64,
     pub stability_potion_mental_min: f64,
@@ -427,12 +585,8 @@ pub struct HealingConfig {
 impl Default for HealingConfig {
     fn default() -> Self {
         Self {
-            medical_skill_per_level: 0.10,
             heal_roll_min: 1.0,
             heal_roll_max: 1.20,
-            doctor_tier_heal_bonus: 0.03,
-            medical_skill_upgrade_wood: 10.0,
-            medical_skill_upgrade_herb: 1.0,
             hp_potion_min: 25.0,
             hp_potion_max: 40.0,
             stability_potion_mental_min: 12.0,
@@ -464,7 +618,8 @@ pub struct WeatherConfig {
     pub sandstorm_work_eff: f64,
     pub explore_empty_chance: f64,
     pub explore_injury_chance: f64,
-    pub explore_recruit_base: f64,
+    pub explore_recruit_first_pct: f64,
+    pub explore_recruit_min_pct: f64,
     pub explore_river_chance: f64,
     pub explore_mine_chance: f64,
     pub explore_item_chance: f64,
@@ -495,7 +650,8 @@ impl Default for WeatherConfig {
             sandstorm_work_eff: 0.75,
             explore_empty_chance: 0.25,
             explore_injury_chance: 0.10,
-            explore_recruit_base: 0.05,
+            explore_recruit_first_pct: 0.20,
+            explore_recruit_min_pct: 0.01,
             explore_river_chance: 0.05,
             explore_mine_chance: 0.05,
             explore_item_chance: 0.10,
@@ -505,6 +661,77 @@ impl Default for WeatherConfig {
             explore_item_enhancement_weight: 0.19,
             explore_item_stability_weight: 0.30,
             explore_resource_chance: 0.20,
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 營地商店（全隊永久強化）
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ShopConfig {
+    /// 球類（冥想／回復／安定）各資源起售價
+    #[serde(default = "default_orb_base_cost")]
+    pub orb_base_cost: f64,
+    /// 水晶各資源起售價
+    #[serde(default = "default_crystal_base_cost")]
+    pub crystal_base_cost: f64,
+    /// 每已購 1 件，下次同類售價 ×此倍率（2 = 翻倍）
+    #[serde(default = "default_shop_cost_multiplier")]
+    pub cost_multiplier: f64,
+    /// 每顆安定球：每日全隊精神恢復量（購買時不加精神、不提升上限）
+    #[serde(default = "default_stability_orb_mental_per_day")]
+    pub stability_orb_mental_per_day: f64,
+    /// @deprecated 舊版統一基礎價
+    #[serde(default = "default_crystal_base_cost")]
+    pub base_cost: f64,
+    /// @deprecated 舊版線性加成，已改為 cost_multiplier 翻倍
+    #[serde(default)]
+    pub cost_scale_per_buy: f64,
+}
+
+fn default_orb_base_cost() -> f64 {
+    100.0
+}
+
+fn default_crystal_base_cost() -> f64 {
+    50.0
+}
+
+fn default_shop_cost_multiplier() -> f64 {
+    2.0
+}
+
+fn default_stability_orb_mental_per_day() -> f64 {
+    5.0
+}
+
+fn default_deprivation_hp_loss() -> f64 {
+    30.0
+}
+
+impl Default for ShopConfig {
+    fn default() -> Self {
+        Self {
+            orb_base_cost: 100.0,
+            crystal_base_cost: 50.0,
+            cost_multiplier: 2.0,
+            stability_orb_mental_per_day: 5.0,
+            base_cost: 50.0,
+            cost_scale_per_buy: 0.0,
+        }
+    }
+}
+
+impl ShopConfig {
+    pub fn item_base_cost(&self, kind: crate::shop::ShopItemKind) -> f64 {
+        use crate::shop::ShopItemKind;
+        match kind {
+            ShopItemKind::MeditationOrb
+            | ShopItemKind::RecoveryOrb
+            | ShopItemKind::StabilityOrb => self.orb_base_cost,
+            _ => self.crystal_base_cost,
         }
     }
 }
@@ -621,12 +848,7 @@ mod tests {
     #[test]
     fn spawn_rates_sum_to_one() {
         let p = ProfessionConfig::default();
-        let sum = p.spawn_none
-            + p.spawn_tier0
-            + p.spawn_tier1
-            + p.spawn_tier2
-            + p.spawn_tier3
-            + p.spawn_tier4;
+        let sum = p.spawn_none + p.spawn_tier0 + p.spawn_tier1 + p.spawn_tier2;
         assert!((sum - 1.0).abs() < 1e-9);
     }
 
@@ -640,6 +862,27 @@ mod tests {
     fn tier_chance_increases() {
         let p = ProfessionConfig::default();
         assert!(p.tier_chance_at(100) > p.tier_chance_at(0));
+    }
+
+    #[test]
+    fn stat_cap_for_tier_table() {
+        let c = CharacterConfig::default();
+        assert_eq!(c.stat_cap_for_tier(0), 20);
+        assert_eq!(c.stat_cap_for_tier(1), 30);
+        assert_eq!(c.stat_cap_for_tier(5), 80);
+        assert_eq!(c.stat_cap_for_tier(10), 200);
+        assert_eq!(c.stat_cap_for_tier(99), 200);
+    }
+
+    #[test]
+    fn facility_bonus_pct_by_tier() {
+        let p = ProfessionConfig::default();
+        assert_eq!(p.facility_bonus_pct(0), 0.0);
+        assert_eq!(p.facility_bonus_pct(1), 5.0);
+        assert_eq!(p.facility_bonus_pct(2), 10.0);
+        assert_eq!(p.facility_bonus_pct(5), 25.0);
+        assert_eq!(p.facility_bonus_pct(6), 30.0);
+        assert_eq!(p.facility_bonus_pct(10), 30.0);
     }
 
     #[test]

@@ -1,13 +1,41 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import {
   BuildCost,
+  CampUpgrades,
   FACILITY_KINDS,
   FACILITY_LABEL,
   FacilityKind,
+  SHOP_ITEM_DEFS,
+  ShopCost,
+  ShopItemKind,
   floorAmt,
   jobDisplay,
 } from '../models';
 import { GameService } from '../game.service';
+
+interface FacilityCard {
+  kind: FacilityKind;
+  label: string;
+  count: number;
+  cost: BuildCost;
+  shortWood: boolean;
+  shortStone: boolean;
+  enabled: boolean;
+}
+
+interface ShopCard {
+  id: ShopItemKind;
+  label: string;
+  hint: string;
+  count: number;
+  cost: ShopCost;
+  shortFood: boolean;
+  shortWater: boolean;
+  shortWood: boolean;
+  shortStone: boolean;
+  shortHerbs: boolean;
+  enabled: boolean;
+}
 
 @Component({
   selector: 'app-camp-panel',
@@ -17,58 +45,98 @@ import { GameService } from '../game.service';
 export class CampPanelComponent {
   protected readonly game = inject(GameService);
   protected readonly jobDisplay = jobDisplay;
-  protected readonly floorAmt = floorAmt;
-  protected readonly facilityKinds = FACILITY_KINDS;
-  protected readonly facilityLabels = FACILITY_LABEL;
-  protected readonly selectedBuild = signal<FacilityKind | null>(null);
+  protected readonly shopItems = SHOP_ITEM_DEFS;
 
-  get facilityLines(): { key: string; label: string; meta: string }[] {
+  get facilityCards(): FacilityCard[] {
+    const res = this.game.resources();
+    const wood = floorAmt(res.wood);
+    const stone = floorAmt(res.stone);
+    const buildable = this.game.facilityBuildable();
+    const costs = this.game.facilityCosts();
+
+    return FACILITY_KINDS.map((kind) => {
+      const cost = costs[kind];
+      const shortWood = wood < cost.wood;
+      const shortStone = stone < cost.stone;
+      const canBuild = buildable[kind];
+      return {
+        kind,
+        label: FACILITY_LABEL[kind],
+        count: this.facilityCount(kind),
+        cost,
+        shortWood,
+        shortStone,
+        enabled: canBuild && !shortWood && !shortStone,
+      };
+    });
+  }
+
+  get shopCards(): ShopCard[] {
+    const res = this.game.resources();
+    const inv = this.game.inventory();
+    const food = floorAmt(res.food);
+    const water = floorAmt(res.water);
+    const wood = floorAmt(res.wood);
+    const stone = floorAmt(res.stone);
+    const herbs = floorAmt(inv.herbs);
+    const costs = this.game.shopCosts();
+    const upgrades = this.game.campUpgrades();
+
+    return SHOP_ITEM_DEFS.map((def) => {
+      const cost = costs[def.id];
+      const shortFood = food < cost.food;
+      const shortWater = water < cost.water;
+      const shortWood = wood < cost.wood;
+      const shortStone = stone < cost.stone;
+      const shortHerbs = herbs < cost.herbs;
+      const enabled =
+        !shortFood &&
+        !shortWater &&
+        !shortWood &&
+        !shortStone &&
+        !shortHerbs &&
+        !this.game.gameOver();
+      return {
+        id: def.id,
+        label: def.label,
+        hint: def.hint,
+        count: upgrades[def.upgradeKey],
+        cost,
+        shortFood,
+        shortWater,
+        shortWood,
+        shortStone,
+        shortHerbs,
+        enabled,
+      };
+    });
+  }
+
+  facilityCount(kind: FacilityKind): number {
     const f = this.game.facilities();
-    const ex = this.game.exploration();
-    const mines = this.game.mineShafts().length;
-    return [
-      { key: 'farm', label: '農田', meta: `×${f.farms}  耗水/座` },
-      {
-        key: 'reservoir',
-        label: '水庫',
-        meta:
-          ex.rivers_unlocked > 0
-            ? `×${f.reservoirs}  河流 ${ex.rivers_unlocked}`
-            : `×${f.reservoirs}`,
-      },
-      { key: 'sawmill', label: '伐木機', meta: `×${f.sawmills}` },
-      {
-        key: 'mine',
-        label: '礦井',
-        meta:
-          ex.mines_unlocked > 0
-            ? `×${mines}  礦坑 ${ex.mines_unlocked}`
-            : `×${mines}`,
-      },
-      { key: 'greenhouse', label: '培養間', meta: `×${f.greenhouses}` },
-      { key: 'tcm', label: '中醫診所', meta: `×${f.tcm_clinics}` },
-    ];
+    switch (kind) {
+      case 'reservoir':
+        return f.reservoirs;
+      case 'mine_shaft':
+        return this.game.mineShafts().length;
+      case 'sawmill':
+        return f.sawmills;
+      case 'farm':
+        return f.farms;
+      case 'greenhouse':
+        return f.greenhouses;
+      case 'tcm_clinic':
+        return f.tcm_clinics;
+      case 'game_room':
+        return f.game_rooms;
+    }
   }
 
-  buildCost(kind: FacilityKind): BuildCost {
-    return this.game.facilityCosts()[kind];
-  }
-
-  canBuild(kind: FacilityKind): boolean {
-    return this.game.facilityBuildable()[kind];
-  }
-
-  canAfford(cost: BuildCost): boolean {
-    const r = this.game.resources();
-    return floorAmt(r.wood) >= cost.wood && floorAmt(r.stone) >= cost.stone;
-  }
-
-  toggleBuild(kind: FacilityKind): void {
-    this.selectedBuild.update((cur) => (cur === kind ? null : kind));
-  }
-
-  confirmBuild(kind: FacilityKind): void {
+  build(kind: FacilityKind): void {
     this.game.buildFacility(kind);
-    this.selectedBuild.set(null);
+  }
+
+  purchase(item: ShopItemKind): void {
+    this.game.purchaseShop(item);
   }
 }

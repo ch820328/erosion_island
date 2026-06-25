@@ -1,84 +1,187 @@
-//! 醫師治療與生活技能（docs/05 §6）。
+//! 醫師每日自動治療、藥聖每日祝福；中醫診所被動槽位。
 
 use crate::config::GameConfig;
-use crate::models::{Agent, GameState};
-use crate::resources::CommandResult;
+use crate::models::GameState;
 use crate::rng::Rng;
+use crate::stats::StatAxis;
 
-pub fn execute_heal(
+/// 每日開始：每位醫師依階級隨機治療 1～6 人；回復量看智慧、幸運、生等。
+pub fn apply_doctor_daily_heal(
     state: &mut GameState,
     config: &GameConfig,
-    doctor_id: &str,
-    target_id: &str,
     rng: &mut Rng,
-) -> CommandResult {
-    let Some(doc_idx) = state
+) -> Option<String> {
+    let doctor_indices: Vec<usize> = state
         .agents
         .iter()
-        .position(|a| a.id == doctor_id && a.alive)
-    else {
-        return fail("找不到該醫師。");
-    };
-    if !state.agents[doc_idx].is_protagonist && !state.agents[doc_idx].job.is_medical_healer() {
-        return fail("只有醫師能發起治療。");
+        .enumerate()
+        .filter(|(_, a)| a.alive && a.job.is_doctor())
+        .map(|(i, _)| i)
+        .collect();
+    if doctor_indices.is_empty() {
+        return None;
     }
-    if state.agents[doc_idx].heals_used_today >= 1 {
-        return fail("該醫師今日已用過治療名額。");
+
+    let mut total_healed = 0.0;
+    let mut patient_count = 0u32;
+    let mut lines: Vec<String> = Vec::new();
+
+    for &doc_idx in &doctor_indices {
+        let slots = state.agents[doc_idx].job.tier as u32 + 1;
+        let doc_name = state.agents[doc_idx].name.clone();
+        let mut doc_healed = 0.0;
+        let mut doc_patients = 0u32;
+
+        for _ in 0..slots {
+            let Some(tgt_idx) = random_healable_index(state, rng) else {
+                break;
+            };
+            let amount = doctor_heal_amount(&state.agents[doc_idx], config, rng);
+            let target = &mut state.agents[tgt_idx];
+            let before = target.hp;
+            target.hp = (target.hp + amount).min(target.max_hp);
+            let gained = target.hp - before;
+            if gained > 0.0 {
+                doc_healed += gained;
+                doc_patients += 1;
+            }
+        }
+
+        if doc_patients > 0 {
+            total_healed += doc_healed;
+            patient_count += doc_patients;
+            lines.push(format!(
+                "【{}】治療 {} 人、共 +{:.0} HP",
+                doc_name, doc_patients, doc_healed
+            ));
+        }
     }
-    let Some(tgt_idx) = state
+
+    if patient_count == 0 {
+        return None;
+    }
+    Some(format!(
+        "醫師晨療：{}（合計 {:.0} HP）",
+        lines.join("；"),
+        total_healed
+    ))
+}
+
+/// 每日開始：神職者依階級祝福 1～6 人，隨機屬性 +N（生等 1/2/3）。
+pub fn apply_clergy_daily_bless(
+    state: &mut GameState,
+    config: &GameConfig,
+    rng: &mut Rng,
+) -> Option<String> {
+    let clergy_indices: Vec<usize> = state
         .agents
         .iter()
-        .position(|a| a.id == target_id && a.alive)
-    else {
-        return fail("找不到治療對象。");
-    };
-    if tgt_idx == doc_idx {
-        return fail("醫師不能治療自己（請由其他醫師或休整）。");
-    }
-    if state.agents[tgt_idx].hp >= state.agents[tgt_idx].max_hp {
-        return fail("對象 HP 已滿，無需治療。");
+        .enumerate()
+        .filter(|(_, a)| a.alive && a.job.is_clergy())
+        .map(|(i, _)| i)
+        .collect();
+    if clergy_indices.is_empty() {
+        return None;
     }
 
-    let doc_name = state.agents[doc_idx].name.clone();
-    let tgt_name = state.agents[tgt_idx].name.clone();
+    let axes = [
+        StatAxis::Str,
+        StatAxis::Agi,
+        StatAxis::Wis,
+        StatAxis::Sta,
+        StatAxis::Luk,
+    ];
+    let mut lines: Vec<String> = Vec::new();
+    let mut bless_count = 0u32;
 
-    let initiating = &state.agents[doc_idx];
-    let wis = initiating.stats.wis as f64;
-    let tier_mult = 1.0 + config.healing.doctor_tier_heal_bonus * initiating.job.tier as f64;
-    let skill_lv = state.medical_skill_effective();
-    let skill_mult = 1.0 + config.healing.medical_skill_per_level * skill_lv as f64;
-    let roll = rng.float(config.healing.heal_roll_min, config.healing.heal_roll_max);
-    let amount = (wis.sqrt() * roll * tier_mult * skill_mult).ceil();
+    for &cl_idx in &clergy_indices {
+        let slots = state.agents[cl_idx].job.tier as u32 + 1;
+        let boost = state.agents[cl_idx].job.grade_enum().as_u8() + 1;
+        let cl_name = state.agents[cl_idx].name.clone();
+        let mut cl_lines: Vec<String> = Vec::new();
 
-    let target = &mut state.agents[tgt_idx];
-    let before = target.hp;
-    target.hp = (target.hp + amount).min(target.max_hp);
-    let healed = target.hp - before;
+        for _ in 0..slots {
+            let Some(tgt_idx) = random_living_index(state, rng) else {
+                break;
+            };
+            let axis = axes[rng.int(0, (axes.len() - 1) as i64) as usize];
+            let target = &mut state.agents[tgt_idx];
+            let cap = target.stat_cap(config);
+            let before = target.stats.get(axis);
+            let v = before.saturating_add(boost).min(cap);
+            target.stats.set(axis, v);
+            let mv = target.max_stats.get(axis).saturating_add(boost).min(cap);
+            target.max_stats.set(axis, mv);
+            bless_count += 1;
+            cl_lines.push(format!(
+                "【{}】{}+{}",
+                target.name,
+                axis_label(axis),
+                boost
+            ));
+        }
 
-    state.agents[doc_idx].heals_used_today += 1;
+        if !cl_lines.is_empty() {
+            lines.push(format!("【{}】{}", cl_name, cl_lines.join("、")));
+        }
+    }
 
-    CommandResult {
-        ok: true,
-        message: format!(
-            "【{}】治療【{}】，恢復 {:.0} HP（生活技能 Lv{}）",
-            doc_name, tgt_name, healed, skill_lv
-        ),
-        log_lines: None,
-        recruited: None,
-        tier_up: None,
-        job_discovered: None,
+    if bless_count == 0 {
+        return None;
+    }
+    Some(format!("神職祝福：{}", lines.join("；")))
+}
+
+fn doctor_heal_amount(doctor: &crate::models::Agent, config: &GameConfig, rng: &mut Rng) -> f64 {
+    let h = &config.healing;
+    let wis = doctor.stats.wis as f64;
+    let grade_bonus = (doctor.job.grade_enum().as_u8() + 1) as f64;
+    let roll = rng.float(h.heal_roll_min, h.heal_roll_max);
+    let luck = Rng::luck_multiplier(doctor.stats.luk);
+    (wis.sqrt() * roll * luck * grade_bonus).ceil().max(1.0)
+}
+
+fn axis_label(axis: StatAxis) -> &'static str {
+    match axis {
+        StatAxis::Str => "力",
+        StatAxis::Agi => "敏",
+        StatAxis::Wis => "智",
+        StatAxis::Sta => "體",
+        StatAxis::Luk => "運",
     }
 }
 
-pub fn heal_candidates(state: &GameState) -> Vec<&Agent> {
-    state
+fn random_healable_index(state: &GameState, rng: &mut Rng) -> Option<usize> {
+    let candidates: Vec<usize> = state
         .agents
         .iter()
-        .filter(|a| a.alive && a.hp < a.max_hp)
-        .collect()
+        .enumerate()
+        .filter(|(_, a)| a.alive && a.hp < a.max_hp)
+        .map(|(i, _)| i)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let pick = rng.int(0, (candidates.len() - 1) as i64) as usize;
+    Some(candidates[pick])
 }
 
-/// 中醫診所每日自動治療：每位醫師消耗 1 藥草、恢復 1 HP（需已建診所）。
+fn random_living_index(state: &GameState, rng: &mut Rng) -> Option<usize> {
+    let candidates: Vec<usize> = state
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.alive)
+        .map(|(i, _)| i)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let pick = rng.int(0, (candidates.len() - 1) as i64) as usize;
+    Some(candidates[pick])
+}
+
+/// 外科診所每日自動治療：每位醫師消耗 1 藥草、恢復 1 HP（需已建診所）。
 pub fn apply_tcm_daily_heal(state: &mut GameState) -> Option<String> {
     if state.facilities.tcm_clinics == 0 {
         return None;
@@ -107,7 +210,7 @@ pub fn apply_tcm_daily_heal(state: &mut GameState) -> Option<String> {
 
     if herbs_used > 0.0 {
         Some(format!(
-            "中醫診所：消耗 {:.0} 藥草，治療 {:.0} HP",
+            "外科診所：消耗 {:.0} 藥草，治療 {:.0} HP",
             herbs_used, hp_healed
         ))
     } else {
@@ -129,13 +232,52 @@ fn neediest_healable_index(state: &GameState) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-fn fail(msg: &str) -> CommandResult {
-    CommandResult {
-        ok: false,
-        message: msg.to_string(),
-        log_lines: None,
-        recruited: None,
-        tier_up: None,
-        job_discovered: None,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Agent, GameState, Gender};
+    use crate::profession::{BaseLine, ProfessionSlot};
+
+    fn doctor(tier: u8, grade: u8, branch: u8) -> Agent {
+        let cfg = GameConfig::default();
+        let mut a = Agent::random("d", "醫", Gender::Female, &cfg, &mut Rng::new(1));
+        let mut job = ProfessionSlot::with_line(BaseLine::Medical, tier);
+        job.grade = grade;
+        job.branch = branch;
+        a.job = job;
+        a.stats.wis = 16;
+        a.stats.luk = 10;
+        a.hp = 50.0;
+        a.max_hp = 100.0;
+        a
+    }
+
+    #[test]
+    fn doctor_daily_heals_by_tier() {
+        let cfg = GameConfig::default();
+        let mut s = GameState::new(vec![doctor(2, 1, 1)], &cfg);
+        s.agents.push({
+            let mut p = Agent::random("p", "傷", Gender::Male, &cfg, &mut Rng::new(2));
+            p.hp = 40.0;
+            p
+        });
+        let before = s.agents[1].hp;
+        let msg = apply_doctor_daily_heal(&mut s, &cfg, &mut Rng::new(99));
+        assert!(msg.is_some());
+        assert!(s.agents[1].hp > before);
+    }
+
+    #[test]
+    fn clergy_daily_blesses_stat() {
+        let cfg = GameConfig::default();
+        let mut clergy = doctor(1, 2, 0);
+        clergy.job.grade = 2;
+        clergy.job.branch = 0;
+        let mut s = GameState::new(vec![clergy], &cfg);
+        s.agents.push(Agent::random("p", "民", Gender::Male, &cfg, &mut Rng::new(3)));
+        let before_str = s.agents[1].stats.str;
+        let msg = apply_clergy_daily_bless(&mut s, &cfg, &mut Rng::new(88));
+        assert!(msg.is_some());
+        assert!(s.agents[1].stats.str >= before_str);
     }
 }

@@ -70,14 +70,14 @@ mod tests {
     fn protagonist_always_speaks_when_alive() {
         let cfg = GameConfig::default();
         let mut rng = Rng::new(7);
-        let mut hero = Agent::protagonist(&cfg);
-        hero.id = "player".into();
+        let hero = Agent::protagonist(&cfg);
+        let hero_id = hero.id.clone();
         let mut other = Agent::random("a1", "甲", Gender::Male, &cfg, &mut rng);
         other.hp = 20.0;
         other.max_hp = 100.0;
         let agents = vec![other, hero];
         let ids = pick_speaker_ids(&agents, 1, &mut rng);
-        assert_eq!(ids, vec!["player"]);
+        assert_eq!(ids, vec![hero_id]);
     }
 
     #[test]

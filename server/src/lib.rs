@@ -14,6 +14,7 @@ pub mod profession;
 pub mod resources;
 pub mod rng;
 pub mod scheduler;
+pub mod shop;
 pub mod social;
 pub mod stats;
 pub mod weather;
@@ -25,10 +26,11 @@ pub use config::{
 pub use facilities::FacilityKind;
 pub use game::GameLoop;
 pub use items::CampItem;
+pub use shop::ShopItemKind;
 pub use models::{
     Agent, DayReport, DisasterType, GameState, Gender, MentalState, PlayerAction,
 };
-pub use profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot, skill_count_for_tier};
+pub use profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot};
 pub use narrative::{NarrativeContext, Narrator};
 pub use resources::CommandResult;
 pub use weather::Weather;

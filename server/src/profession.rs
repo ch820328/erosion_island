@@ -1,5 +1,5 @@
-//! 職業體系：7 基本職 × 3 品級（一般／進階／傳奇）× 0～5 階。
-//! 探索／休整常駐且不計入工作技能數；階級 0～5 對應 3/4/4/5/5/6 項技能。
+//! 職業體系：7 基本職 × 3 品級（一般／進階／傳奇）× 0～10 階。
+//! 每職業僅一項對口工作（品級決定工作名稱等級）；探索全員可用。
 
 use serde::{Deserialize, Serialize};
 
@@ -90,14 +90,8 @@ impl BaseLine {
         }
     }
 
-    pub fn branch_count(self, grade: ProfessionGrade) -> u8 {
-        if grade == ProfessionGrade::Basic {
-            return 1;
-        }
-        match self {
-            BaseLine::Lumberjack => 2,
-            _ => 3,
-        }
+    pub fn branch_count(self, _grade: ProfessionGrade) -> u8 {
+        1
     }
 }
 
@@ -109,8 +103,12 @@ pub struct ProfessionSlot {
     #[serde(default)]
     pub branch: u8,
     pub tier: u8,
+    /// 自上次升階以來的對口工作次數（保底升階）。
     #[serde(default)]
     pub tier_action_count: u32,
+    /// 自上次升品以來的對口工作次數（保底升品）。
+    #[serde(default)]
+    pub grade_action_count: u32,
 }
 
 impl ProfessionSlot {
@@ -125,6 +123,7 @@ impl ProfessionSlot {
             branch: 0,
             tier,
             tier_action_count: 0,
+            grade_action_count: 0,
         }
     }
 
@@ -139,37 +138,25 @@ impl ProfessionSlot {
 
     pub fn display(&self) -> String {
         match self.line {
-            Some(line) => format!(
-                "{}階{}",
-                self.tier.min(5),
-                job_title(line, self.grade_enum(), self.branch)
-            ),
+            Some(line) => format!("{}階{}", self.tier, job_title(line, self.grade_enum())),
             None => "無職業".to_string(),
         }
     }
 
     pub fn counterpart_action(&self) -> Option<PlayerAction> {
         let line = self.line?;
-        Some(counterpart_for(line, self.grade_enum(), self.branch))
+        profession_work(line)
     }
 
     pub fn work_actions(&self) -> Vec<PlayerAction> {
-        let Some(line) = self.line else {
-            return vec![PlayerAction::Gather, PlayerAction::CarryWater];
-        };
-        let pool = work_pool(line, self.grade_enum(), self.branch);
-        let n = skill_count_for_tier(self.tier);
-        pool.into_iter().take(n).collect()
+        self.counterpart_action().into_iter().collect()
     }
 
     pub fn can_do_action(&self, action: PlayerAction) -> bool {
-        if matches!(action, PlayerAction::Rest | PlayerAction::Explore) {
+        if action == PlayerAction::Explore {
             return true;
         }
-        match self.line {
-            None => matches!(action, PlayerAction::Gather | PlayerAction::CarryWater),
-            Some(_) => self.work_actions().contains(&action),
-        }
+        self.work_actions().contains(&action)
     }
 
     pub fn expertise(&self) -> &'static [DisasterType] {
@@ -179,36 +166,40 @@ impl ProfessionSlot {
         if self.grade_enum() == ProfessionGrade::Basic {
             return &[];
         }
-        match (line, self.branch) {
-            (BaseLine::Miner, 1) => &[
+        match line {
+            BaseLine::Miner => &[
                 DisasterType::Earthquake,
                 DisasterType::Landslide,
                 DisasterType::Volcano,
             ],
-            (BaseLine::Wanderer, 1) => &[DisasterType::ToxicFog, DisasterType::AcidRain],
-            (BaseLine::Apprentice, 0) if self.grade_enum() == ProfessionGrade::Legend => {
-                &[
-                    DisasterType::HeavyRain,
-                    DisasterType::AcidRain,
-                    DisasterType::Tornado,
-                ]
-            }
+            BaseLine::Wanderer => &[DisasterType::ToxicFog, DisasterType::AcidRain],
+            BaseLine::Apprentice if self.grade_enum() == ProfessionGrade::Legend => &[
+                DisasterType::HeavyRain,
+                DisasterType::AcidRain,
+                DisasterType::Tornado,
+            ],
             _ => &[],
         }
     }
 
-    pub fn is_medical_healer(&self) -> bool {
-        matches!(
-            (self.line, self.grade_enum(), self.branch),
-            (Some(BaseLine::Medical), ProfessionGrade::Legend, 0)
-        )
+    pub fn is_doctor(&self) -> bool {
+        matches!(self.line, Some(BaseLine::Medical)) && self.grade >= 1
     }
 
-    pub fn is_engineer_build(&self) -> bool {
+    /// 醫療系傳奇（藥聖）：每日祝福加五維。
+    pub fn is_clergy(&self) -> bool {
+        matches!(self.line, Some(BaseLine::Medical)) && self.grade >= 2
+    }
+
+    #[deprecated(note = "use is_doctor or is_clergy")]
+    pub fn is_medical_healer(&self) -> bool {
+        self.is_clergy()
+    }
+
+    pub fn is_legend_apprentice(&self) -> bool {
         matches!(
-            (self.line, self.grade_enum(), self.branch),
-            (Some(BaseLine::Apprentice), ProfessionGrade::Advanced, 2)
-                | (Some(BaseLine::Apprentice), ProfessionGrade::Legend, 2)
+            (self.line, self.grade_enum()),
+            (Some(BaseLine::Apprentice), ProfessionGrade::Legend)
         )
     }
 
@@ -233,551 +224,49 @@ impl ProfessionSlot {
     }
 }
 
-/// 0～5 階可用工作技能數（不含探索／休整）。
-pub fn skill_count_for_tier(tier: u8) -> usize {
-    match tier.min(5) {
-        0 => 3,
-        1 => 4,
-        2 => 4,
-        3 => 5,
-        4 => 5,
-        _ => 6,
+/// 職業稱號（品級 0／1／2 各一條路線）。
+pub fn job_title(line: BaseLine, grade: ProfessionGrade) -> &'static str {
+    match (line, grade) {
+        (BaseLine::Farmer, ProfessionGrade::Basic) => "農民",
+        (BaseLine::Farmer, ProfessionGrade::Advanced) => "農師",
+        (BaseLine::Farmer, ProfessionGrade::Legend) => "豐收使",
+
+        (BaseLine::Lumberjack, ProfessionGrade::Basic) => "樵夫",
+        (BaseLine::Lumberjack, ProfessionGrade::Advanced) => "木匠",
+        (BaseLine::Lumberjack, ProfessionGrade::Legend) => "大匠",
+
+        (BaseLine::Miner, ProfessionGrade::Basic) => "礦工",
+        (BaseLine::Miner, ProfessionGrade::Advanced) => "工頭",
+        (BaseLine::Miner, ProfessionGrade::Legend) => "礦山主",
+
+        (BaseLine::Water, ProfessionGrade::Basic) => "担水人",
+        (BaseLine::Water, ProfessionGrade::Advanced) => "引水师",
+        (BaseLine::Water, ProfessionGrade::Legend) => "泉誓者",
+
+        (BaseLine::Wanderer, ProfessionGrade::Basic) => "流浪者",
+        (BaseLine::Wanderer, ProfessionGrade::Advanced) => "探險家",
+        (BaseLine::Wanderer, ProfessionGrade::Legend) => "開拓者",
+
+        (BaseLine::Apprentice, ProfessionGrade::Basic) => "學徒",
+        (BaseLine::Apprentice, ProfessionGrade::Advanced) => "工匠",
+        (BaseLine::Apprentice, ProfessionGrade::Legend) => "築城師",
+
+        (BaseLine::Medical, ProfessionGrade::Basic) => "药童",
+        (BaseLine::Medical, ProfessionGrade::Advanced) => "藥師",
+        (BaseLine::Medical, ProfessionGrade::Legend) => "藥聖",
     }
 }
 
-pub fn job_title(line: BaseLine, grade: ProfessionGrade, branch: u8) -> &'static str {
-    match (line, grade, branch) {
-        (BaseLine::Farmer, ProfessionGrade::Basic, _) => "農民",
-        (BaseLine::Farmer, ProfessionGrade::Advanced, 0) => "獵人",
-        (BaseLine::Farmer, ProfessionGrade::Advanced, 1) => "農師",
-        (BaseLine::Farmer, ProfessionGrade::Advanced, _) => "藥農",
-        (BaseLine::Farmer, ProfessionGrade::Legend, 0) => "神獵",
-        (BaseLine::Farmer, ProfessionGrade::Legend, 1) => "豐收使",
-        (BaseLine::Farmer, ProfessionGrade::Legend, _) => "藥王",
-
-        (BaseLine::Lumberjack, ProfessionGrade::Basic, _) => "樵夫",
-        (BaseLine::Lumberjack, ProfessionGrade::Advanced, 0) => "木匠",
-        (BaseLine::Lumberjack, ProfessionGrade::Advanced, _) => "守林人",
-        (BaseLine::Lumberjack, ProfessionGrade::Legend, 0) => "大匠",
-        (BaseLine::Lumberjack, ProfessionGrade::Legend, _) => "森守",
-
-        (BaseLine::Miner, ProfessionGrade::Basic, _) => "礦工",
-        (BaseLine::Miner, ProfessionGrade::Advanced, 0) => "石匠",
-        (BaseLine::Miner, ProfessionGrade::Advanced, 1) => "地質師",
-        (BaseLine::Miner, ProfessionGrade::Advanced, _) => "工頭",
-        (BaseLine::Miner, ProfessionGrade::Legend, 0) => "築基師",
-        (BaseLine::Miner, ProfessionGrade::Legend, 1) => "地脈者",
-        (BaseLine::Miner, ProfessionGrade::Legend, _) => "礦山主",
-
-        (BaseLine::Water, ProfessionGrade::Basic, _) => "担水人",
-        (BaseLine::Water, ProfessionGrade::Advanced, 0) => "引水师",
-        (BaseLine::Water, ProfessionGrade::Advanced, 1) => "水夫",
-        (BaseLine::Water, ProfessionGrade::Advanced, _) => "尋泉人",
-        (BaseLine::Water, ProfessionGrade::Legend, 0) => "泉誓者",
-        (BaseLine::Water, ProfessionGrade::Legend, 1) => "載泉使",
-        (BaseLine::Water, ProfessionGrade::Legend, _) => "開渠者",
-
-        (BaseLine::Wanderer, ProfessionGrade::Basic, _) => "流浪者",
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, 0) => "探險家",
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, 1) => "博物學家",
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, _) => "斥候",
-        (BaseLine::Wanderer, ProfessionGrade::Legend, 0) => "開拓者",
-        (BaseLine::Wanderer, ProfessionGrade::Legend, 1) => "野外專家",
-        (BaseLine::Wanderer, ProfessionGrade::Legend, _) => "尋路者",
-
-        (BaseLine::Apprentice, ProfessionGrade::Basic, _) => "學徒",
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 0) => "學者",
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 1) => "士兵",
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, _) => "工程學徒",
-        (BaseLine::Apprentice, ProfessionGrade::Legend, 0) => "賢者",
-        (BaseLine::Apprentice, ProfessionGrade::Legend, 1) => "守城將",
-        (BaseLine::Apprentice, ProfessionGrade::Legend, _) => "築城師",
-
-        (BaseLine::Medical, ProfessionGrade::Basic, _) => "药童",
-        (BaseLine::Medical, ProfessionGrade::Advanced, 0) => "護工",
-        (BaseLine::Medical, ProfessionGrade::Advanced, 1) => "調劑師",
-        (BaseLine::Medical, ProfessionGrade::Advanced, _) => "行脚医",
-        (BaseLine::Medical, ProfessionGrade::Legend, 0) => "神職者",
-        (BaseLine::Medical, ProfessionGrade::Legend, 1) => "藥聖",
-        (BaseLine::Medical, ProfessionGrade::Legend, _) => "華陀使",
-    }
-}
-
-fn counterpart_for(line: BaseLine, grade: ProfessionGrade, branch: u8) -> PlayerAction {
-    match (line, grade, branch) {
-        (BaseLine::Farmer, ProfessionGrade::Basic, _) => PlayerAction::Gather,
-        (BaseLine::Farmer, ProfessionGrade::Advanced, 0) => PlayerAction::Hunt,
-        (BaseLine::Farmer, _, _) => PlayerAction::Gather,
-
-        (BaseLine::Lumberjack, _, _) => PlayerAction::ChopWood,
-
-        (BaseLine::Miner, ProfessionGrade::Advanced, 1) => PlayerAction::Intel,
-        (BaseLine::Miner, _, _) => PlayerAction::Mine,
-
-        (BaseLine::Water, ProfessionGrade::Basic, _) => PlayerAction::CarryWater,
-        (BaseLine::Water, ProfessionGrade::Advanced, 0) => PlayerAction::DrawWater,
-        (BaseLine::Water, ProfessionGrade::Advanced, 1) => PlayerAction::CarryWater,
-        (BaseLine::Water, _, _) => PlayerAction::Explore,
-
-        (BaseLine::Wanderer, _, _) => PlayerAction::Explore,
-
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 1) => PlayerAction::Repair,
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 2) => PlayerAction::Build,
-        (BaseLine::Apprentice, _, _) => PlayerAction::Intel,
-
-        (BaseLine::Medical, ProfessionGrade::Advanced, 0) => PlayerAction::Intel,
-        (BaseLine::Medical, ProfessionGrade::Advanced, 2) => PlayerAction::Explore,
-        (BaseLine::Medical, ProfessionGrade::Legend, 0) => PlayerAction::Intel,
-        (BaseLine::Medical, _, _) => PlayerAction::Gather,
-    }
-}
-
-fn work_pool(line: BaseLine, grade: ProfessionGrade, branch: u8) -> Vec<PlayerAction> {
-    match (line, grade, branch) {
-        // ── 農民系 ──
-        (BaseLine::Farmer, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::ChopWood,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::ChopWood,
-                PlayerAction::Mine,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::ChopWood,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::DrawWater,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::ChopWood,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Legend, 0) => {
-            vec![
-                PlayerAction::Hunt,
-                PlayerAction::Gather,
-                PlayerAction::ChopWood,
-                PlayerAction::Mine,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Legend, 1) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::ChopWood,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::DrawWater,
-            ]
-        }
-        (BaseLine::Farmer, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Hunt,
-                PlayerAction::CarryWater,
-            ]
-        }
-
-        // ── 樵夫系 ──
-        (BaseLine::Lumberjack, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::ChopWood,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::CarryWater,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Lumberjack, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::ChopWood,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Lumberjack, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::ChopWood,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Hunt,
-                PlayerAction::Intel,
-                PlayerAction::Build,
-            ]
-        }
-        (BaseLine::Lumberjack, ProfessionGrade::Legend, 0) => {
-            vec![
-                PlayerAction::ChopWood,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Lumberjack, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::ChopWood,
-                PlayerAction::Hunt,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-            ]
-        }
-
-        // ── 礦工系 ──
-        (BaseLine::Miner, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::Mine,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::CarryWater,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Miner, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::Mine,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::DrawWater,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Miner, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::Mine,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::DrawWater,
-                PlayerAction::Build,
-            ]
-        }
-        (BaseLine::Miner, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::Mine,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Gather,
-                PlayerAction::DrawWater,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Miner, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::Mine,
-                PlayerAction::Intel,
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-            ]
-        }
-
-        // ── 水系 ──
-        (BaseLine::Water, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::CarryWater,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Intel,
-                PlayerAction::Build,
-                PlayerAction::ChopWood,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::DrawWater,
-                PlayerAction::CarryWater,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::CarryWater,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::CarryWater,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Intel,
-                PlayerAction::DrawWater,
-                PlayerAction::Build,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Legend, 0) => {
-            vec![
-                PlayerAction::DrawWater,
-                PlayerAction::CarryWater,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Legend, 1) => {
-            vec![
-                PlayerAction::CarryWater,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Water, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::CarryWater,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::Intel,
-                PlayerAction::Build,
-            ]
-        }
-
-        // ── 流浪者系 ──
-        (BaseLine::Wanderer, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Mine,
-                PlayerAction::ChopWood,
-                PlayerAction::CarryWater,
-                PlayerAction::Hunt,
-            ]
-        }
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::Mine,
-                PlayerAction::Intel,
-                PlayerAction::ChopWood,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::ChopWood,
-                PlayerAction::Mine,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Wanderer, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::Mine,
-                PlayerAction::ChopWood,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-            ]
-        }
-        (BaseLine::Wanderer, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Hunt,
-                PlayerAction::Intel,
-                PlayerAction::Mine,
-                PlayerAction::ChopWood,
-                PlayerAction::Repair,
-            ]
-        }
-
-        // ── 學徒系 ──
-        (BaseLine::Apprentice, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::CarryWater,
-                PlayerAction::Mine,
-            ]
-        }
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Gather,
-                PlayerAction::Build,
-                PlayerAction::DrawWater,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Hunt,
-                PlayerAction::Mine,
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Apprentice, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::Build,
-                PlayerAction::Repair,
-                PlayerAction::Mine,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-            ]
-        }
-        (BaseLine::Apprentice, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::Mine,
-                PlayerAction::DrawWater,
-                PlayerAction::Gather,
-            ]
-        }
-
-        // ── 醫療系 ──
-        (BaseLine::Medical, ProfessionGrade::Basic, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::CarryWater,
-                PlayerAction::Build,
-                PlayerAction::ChopWood,
-            ]
-        }
-        (BaseLine::Medical, ProfessionGrade::Advanced, 0) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::CarryWater,
-                PlayerAction::Build,
-                PlayerAction::DrawWater,
-            ]
-        }
-        (BaseLine::Medical, ProfessionGrade::Advanced, 1) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::Build,
-                PlayerAction::CarryWater,
-                PlayerAction::DrawWater,
-            ]
-        }
-        (BaseLine::Medical, ProfessionGrade::Advanced, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::CarryWater,
-                PlayerAction::Mine,
-                PlayerAction::Build,
-            ]
-        }
-        (BaseLine::Medical, ProfessionGrade::Legend, 0) => {
-            vec![
-                PlayerAction::Intel,
-                PlayerAction::Gather,
-                PlayerAction::Repair,
-                PlayerAction::DrawWater,
-                PlayerAction::Build,
-                PlayerAction::CarryWater,
-            ]
-        }
-        (BaseLine::Medical, ProfessionGrade::Legend, _) => {
-            vec![
-                PlayerAction::Gather,
-                PlayerAction::Intel,
-                PlayerAction::Repair,
-                PlayerAction::CarryWater,
-                PlayerAction::Build,
-                PlayerAction::DrawWater,
-            ]
-        }
-    }
-}
-
-fn roll_branch(line: BaseLine, rng: &mut Rng, hint: PlayerAction) -> u8 {
-    let n = line.branch_count(ProfessionGrade::Advanced);
-    if n <= 1 {
-        return 0;
-    }
-    let preferred = branch_for_action(line, hint);
-    if preferred < n && rng.next_f64() < 0.55 {
-        return preferred;
-    }
-    rng.int(0, (n - 1) as i64) as u8
-}
-
-fn branch_for_action(line: BaseLine, action: PlayerAction) -> u8 {
-    match (line, action) {
-        (BaseLine::Farmer, PlayerAction::Hunt) => 0,
-        (BaseLine::Farmer, PlayerAction::Build) => 1,
-        (BaseLine::Miner, PlayerAction::Intel) => 1,
-        (BaseLine::Miner, PlayerAction::Build) => 0,
-        (BaseLine::Water, PlayerAction::DrawWater) => 0,
-        (BaseLine::Water, PlayerAction::CarryWater) => 1,
-        (BaseLine::Water, PlayerAction::Explore) => 2,
-        (BaseLine::Wanderer, PlayerAction::Intel) => 1,
-        (BaseLine::Wanderer, PlayerAction::Hunt) => 2,
-        (BaseLine::Apprentice, PlayerAction::Repair) => 1,
-        (BaseLine::Apprentice, PlayerAction::Build) => 2,
-        (BaseLine::Medical, PlayerAction::Intel) => 0,
-        (BaseLine::Medical, PlayerAction::Explore) => 2,
-        _ => 0,
+/// 職業對口工作（品級只改按鈕文案，見 `PlayerAction::label_for_grade`）。
+fn profession_work(line: BaseLine) -> Option<PlayerAction> {
+    match line {
+        BaseLine::Farmer => Some(PlayerAction::Gather),
+        BaseLine::Lumberjack => Some(PlayerAction::ChopWood),
+        BaseLine::Miner => Some(PlayerAction::Mine),
+        BaseLine::Water => Some(PlayerAction::DrawWater),
+        BaseLine::Wanderer => Some(PlayerAction::Explore),
+        BaseLine::Apprentice => Some(PlayerAction::Build),
+        BaseLine::Medical => Some(PlayerAction::Herbalism),
     }
 }
 
@@ -807,33 +296,31 @@ pub fn protagonist_next_title(grade: u8, max_grade: u8) -> Option<&'static str> 
 }
 
 pub fn protagonist_display(tier: u8, grade: u8) -> String {
-    format!("{}階{}", tier.min(5), protagonist_title(grade))
+    format!("{}階{}", tier, protagonist_title(grade))
 }
 
-/// 主角可執行的所有工作（探索／休整另計）。
+/// 主角可執行全部生活／專業工作；晉階／升等走 `after_protagonist_work`。
 pub fn protagonist_work_actions() -> Vec<PlayerAction> {
     vec![
         PlayerAction::Gather,
-        PlayerAction::Hunt,
         PlayerAction::ChopWood,
-        PlayerAction::Build,
         PlayerAction::Mine,
-        PlayerAction::CarryWater,
         PlayerAction::DrawWater,
-        PlayerAction::Intel,
-        PlayerAction::Repair,
+        PlayerAction::Herbalism,
+        PlayerAction::Build,
+        PlayerAction::Explore,
     ]
 }
 
-/// 主角每次對口工作後的升階／升等（不依職業線）。
+/// 主角每次工作後的升階／升等（不依職業線；升等與升階獨立判定）。
 pub fn after_protagonist_work(
     slot: &mut ProfessionSlot,
     stats: &mut Stats,
     max_stats: &mut Stats,
     cfg: &GameConfig,
     rng: &mut Rng,
-    cap: u8,
 ) -> PostActionRoll {
+    let cap = cfg.character.stat_cap_for_tier(slot.tier);
     let mut out = PostActionRoll {
         tier_up_msg: None,
         grade_up_msg: None,
@@ -841,29 +328,66 @@ pub fn after_protagonist_work(
     };
 
     slot.tier_action_count += 1;
-    let chance = cfg.profession.promote_chance;
-
-    if slot.tier < cfg.profession.max_tier {
-        if rng.next_f64() < chance {
-            slot.tier += 1;
-            slot.tier_action_count = 0;
-            apply_protagonist_tier_growth(stats, max_stats, &cfg.profession, rng, cap);
-            out.tier_up_msg = Some(format!("晉升為 {}", protagonist_display(slot.tier, slot.grade)));
-        }
-        return out;
-    }
-
-    if slot.grade < cfg.profession.protagonist_max_grade {
-        if rng.next_f64() < chance {
-            slot.grade += 1;
-            slot.tier = 0;
-            slot.tier_action_count = 0;
-            apply_protagonist_grade_growth(slot.grade, stats, max_stats, &cfg.profession, rng, cap);
-            out.grade_up_msg = Some(format!("升格為 {}", protagonist_title(slot.grade)));
-        }
-    }
-
+    slot.grade_action_count += 1;
+    try_grade_up_protagonist(slot, stats, max_stats, cfg, rng, cap, &mut out);
+    try_tier_up_protagonist(slot, stats, max_stats, cfg, rng, cap, &mut out);
     out
+}
+
+fn tier_pity_hit(cfg: &ProfessionConfig, tier: u8, count: u32) -> bool {
+    count >= cfg.tier_pity_threshold(tier)
+}
+
+fn grade_pity_hit(cfg: &ProfessionConfig, grade: u8, count: u32) -> bool {
+    count >= cfg.grade_pity_threshold(grade)
+}
+
+fn try_tier_up_protagonist(
+    slot: &mut ProfessionSlot,
+    stats: &mut Stats,
+    max_stats: &mut Stats,
+    cfg: &GameConfig,
+    rng: &mut Rng,
+    _cap: u8,
+    out: &mut PostActionRoll,
+) {
+    if slot.tier >= cfg.profession.max_tier {
+        return;
+    }
+    let chance = cfg.profession.tier_up_roll_chance(slot.tier);
+    let force = tier_pity_hit(&cfg.profession, slot.tier, slot.tier_action_count);
+    if !force && (chance <= 0.0 || rng.next_f64() >= chance) {
+        return;
+    }
+    slot.tier += 1;
+    slot.tier_action_count = 0;
+    let cap = cfg.character.stat_cap_for_tier(slot.tier);
+    crate::stats::clamp_stats_pair(stats, max_stats, cap);
+    apply_protagonist_tier_growth(stats, max_stats, &cfg.profession, rng, cap);
+    out.tier_up_msg = Some(format!("晉升為 {}", protagonist_display(slot.tier, slot.grade)));
+}
+
+fn try_grade_up_protagonist(
+    slot: &mut ProfessionSlot,
+    stats: &mut Stats,
+    max_stats: &mut Stats,
+    cfg: &GameConfig,
+    rng: &mut Rng,
+    cap: u8,
+    out: &mut PostActionRoll,
+) {
+    if slot.grade >= cfg.profession.protagonist_max_grade {
+        return;
+    }
+    let chance = cfg.profession.grade_up_roll_chance(slot.tier);
+    let force = grade_pity_hit(&cfg.profession, slot.grade, slot.grade_action_count);
+    if !force && rng.next_f64() >= chance {
+        return;
+    }
+    slot.grade += 1;
+    slot.grade_action_count = 0;
+    apply_protagonist_grade_growth(slot.grade, stats, max_stats, &cfg.profession, rng, cap);
+    out.grade_up_msg = Some(format!("升格為 {}", protagonist_title(slot.grade)));
 }
 
 fn apply_protagonist_tier_growth(
@@ -915,8 +439,8 @@ pub fn after_counterpart_work(
     action: PlayerAction,
     cfg: &GameConfig,
     rng: &mut Rng,
-    cap: u8,
 ) -> PostActionRoll {
+    let cap = cfg.character.stat_cap_for_tier(slot.tier);
     let mut out = PostActionRoll {
         tier_up_msg: None,
         grade_up_msg: None,
@@ -924,17 +448,6 @@ pub fn after_counterpart_work(
     };
 
     if slot.line.is_none() {
-        if action == PlayerAction::Explore
-            && rng.next_f64() < cfg.profession.job_discovery_chance
-        {
-            let line = *rng.choice(&BaseLine::BASIC_POOL);
-            slot.line = Some(line);
-            slot.grade = 0;
-            slot.branch = 0;
-            slot.tier = 0;
-            slot.tier_action_count = 0;
-            out.discover_msg = Some(format!("悟得職業：{}", line.label()));
-        }
         return out;
     }
 
@@ -943,44 +456,64 @@ pub fn after_counterpart_work(
     }
 
     slot.tier_action_count += 1;
-    let chance = cfg.profession.promote_chance;
-
-    if slot.tier < cfg.profession.max_tier {
-        if rng.next_f64() < chance {
-            slot.tier += 1;
-            slot.tier_action_count = 0;
-            let line = slot.line.unwrap();
-            apply_tier_growth(
-                line,
-                slot.tier,
-                stats,
-                max_stats,
-                &cfg.profession,
-                rng,
-                cap,
-            );
-            out.tier_up_msg = Some(format!("晉升為 {}", slot.display()));
-        }
-        return out;
-    }
-
-    if slot.grade < ProfessionGrade::Legend.as_u8() {
-        if rng.next_f64() < chance {
-            let line = slot.line.unwrap();
-            let old_grade = slot.grade;
-            slot.grade += 1;
-            slot.tier = 0;
-            slot.tier_action_count = 0;
-            if old_grade == 0 {
-                slot.branch = roll_branch(line, rng, action);
-            }
-            apply_grade_growth(line, slot.grade, stats, max_stats, &cfg.profession, rng, cap);
-            let title = job_title(line, slot.grade_enum(), slot.branch);
-            out.grade_up_msg = Some(format!("職業升等：{}", title));
-        }
-    }
+    slot.grade_action_count += 1;
+    try_grade_up(slot, stats, max_stats, action, cfg, rng, cap, &mut out);
+    try_tier_up(slot, stats, max_stats, cfg, rng, cap, &mut out);
 
     out
+}
+
+fn try_tier_up(
+    slot: &mut ProfessionSlot,
+    stats: &mut Stats,
+    max_stats: &mut Stats,
+    cfg: &GameConfig,
+    rng: &mut Rng,
+    _cap: u8,
+    out: &mut PostActionRoll,
+) {
+    if slot.tier >= cfg.profession.max_tier {
+        return;
+    }
+    let chance = cfg.profession.tier_up_roll_chance(slot.tier);
+    let force = tier_pity_hit(&cfg.profession, slot.tier, slot.tier_action_count);
+    if !force && (chance <= 0.0 || rng.next_f64() >= chance) {
+        return;
+    }
+    slot.tier += 1;
+    slot.tier_action_count = 0;
+    let line = slot.line.unwrap();
+    let cap = cfg.character.stat_cap_for_tier(slot.tier);
+    crate::stats::clamp_stats_pair(stats, max_stats, cap);
+    apply_tier_growth(line, slot.tier, stats, max_stats, &cfg.profession, rng, cap);
+    out.tier_up_msg = Some(format!("晉升為 {}", slot.display()));
+}
+
+fn try_grade_up(
+    slot: &mut ProfessionSlot,
+    stats: &mut Stats,
+    max_stats: &mut Stats,
+    _action: PlayerAction,
+    cfg: &GameConfig,
+    rng: &mut Rng,
+    cap: u8,
+    out: &mut PostActionRoll,
+) {
+    if slot.grade >= ProfessionGrade::Legend.as_u8() {
+        return;
+    }
+    let chance = cfg.profession.grade_up_roll_chance(slot.tier);
+    let force = grade_pity_hit(&cfg.profession, slot.grade, slot.grade_action_count);
+    if !force && rng.next_f64() >= chance {
+        return;
+    }
+    let line = slot.line.unwrap();
+    slot.grade += 1;
+    slot.grade_action_count = 0;
+    slot.branch = 0;
+    apply_grade_growth(line, slot.grade, stats, max_stats, &cfg.profession, rng, cap);
+    let title = job_title(line, slot.grade_enum());
+    out.grade_up_msg = Some(format!("職業升等：{}", title));
 }
 
 fn apply_tier_growth(
@@ -1048,51 +581,28 @@ fn grow_axis(stats: &mut Stats, max_stats: &mut Stats, axis: StatAxis, pct: f64,
     max_stats.set(axis, max_stats.get(axis).max(new_v));
 }
 
-pub fn roll_recruit_job(rng: &mut Rng, cfg: &ProfessionConfig, explorer_luk: u8) -> ProfessionSlot {
-    let lm = Rng::luck_multiplier(explorer_luk);
-    let tier_boost = |tier: u8| lm.powf(1.0 + tier as f64 * 0.15);
-
-    let raw = [
-        (cfg.spawn_none / lm.max(0.01), None, 0u8),
-        (
-            cfg.spawn_tier0 * tier_boost(0),
-            Some(*rng.choice(&BaseLine::BASIC_POOL)),
-            0,
-        ),
-        (
-            cfg.spawn_tier1 * tier_boost(1),
-            Some(*rng.choice(&BaseLine::BASIC_POOL)),
-            1,
-        ),
-        (
-            cfg.spawn_tier2 * tier_boost(2),
-            Some(*rng.choice(&BaseLine::BASIC_POOL)),
-            2,
-        ),
-        (
-            cfg.spawn_tier3 * tier_boost(3),
-            Some(*rng.choice(&BaseLine::BASIC_POOL)),
-            3,
-        ),
-        (
-            cfg.spawn_tier4 * tier_boost(4),
-            Some(*rng.choice(&BaseLine::BASIC_POOL)),
-            4,
-        ),
+/// 野外遭遇職業分佈：90% 無職業、9% tier0、0.5% tier1、0.5% tier2（徵得時 grade=0）。
+pub fn roll_recruit_job(rng: &mut Rng, cfg: &ProfessionConfig) -> ProfessionSlot {
+    let raw: [(f64, Option<BaseLine>, u8); 4] = [
+        (cfg.spawn_none, None, 0),
+        (cfg.spawn_tier0, Some(*rng.choice(&BaseLine::BASIC_POOL)), 0),
+        (cfg.spawn_tier1, Some(*rng.choice(&BaseLine::BASIC_POOL)), 1),
+        (cfg.spawn_tier2, Some(*rng.choice(&BaseLine::BASIC_POOL)), 2),
     ];
 
     let sum: f64 = raw.iter().map(|(p, _, _)| p).sum();
     let r = rng.next_f64() * sum;
     let mut acc = 0.0;
-    for (p, line, tier) in raw {
+    for (p, job_line, tier) in raw {
         acc += p;
         if r < acc {
             return ProfessionSlot {
-                line,
+                line: job_line,
                 grade: 0,
                 branch: 0,
                 tier,
                 tier_action_count: 0,
+                grade_action_count: 0,
             };
         }
     }
@@ -1104,11 +614,11 @@ impl BaseLine {
         if let Some(s) = slot {
             return s.can_do_action(action);
         }
-        if matches!(action, PlayerAction::Rest | PlayerAction::Explore) {
+        if action == PlayerAction::Explore {
             return true;
         }
         match job {
-            None => matches!(action, PlayerAction::Gather | PlayerAction::CarryWater),
+            None => false,
             Some(_) => false,
         }
     }
@@ -1120,79 +630,192 @@ mod tests {
     use crate::stats::Stats;
 
     #[test]
-    fn skill_count_by_tier() {
-        assert_eq!(skill_count_for_tier(0), 3);
-        assert_eq!(skill_count_for_tier(1), 4);
-        assert_eq!(skill_count_for_tier(3), 5);
-        assert_eq!(skill_count_for_tier(5), 6);
-    }
-
-    #[test]
-    fn none_job_gather_carry_water_plus_global() {
+    fn none_job_only_explore() {
         let slot = ProfessionSlot::none();
-        assert!(slot.can_do_action(PlayerAction::Gather));
-        assert!(slot.can_do_action(PlayerAction::CarryWater));
+        assert!(!slot.can_do_action(PlayerAction::Gather));
         assert!(slot.can_do_action(PlayerAction::Explore));
-        assert!(slot.can_do_action(PlayerAction::Rest));
         assert!(!slot.can_do_action(PlayerAction::ChopWood));
+        assert!(slot.work_actions().is_empty());
     }
 
     #[test]
-    fn farmer_tier0_has_three_skills() {
-        let slot = ProfessionSlot::with_line(BaseLine::Farmer, 0);
-        assert_eq!(slot.work_actions().len(), 3);
-        assert!(slot.can_do_action(PlayerAction::Gather));
-        assert!(!slot.can_do_action(PlayerAction::Hunt));
+    fn farmer_gather_only_food_tier_by_grade() {
+        let g0 = ProfessionSlot::with_line(BaseLine::Farmer, 0);
+        assert_eq!(g0.counterpart_action(), Some(PlayerAction::Gather));
+        assert_eq!(
+            PlayerAction::Gather.label_for_grade(g0.grade_enum()),
+            "採集"
+        );
+
+        let mut g1 = ProfessionSlot::with_line(BaseLine::Farmer, 0);
+        g1.grade = 1;
+        assert_eq!(g1.counterpart_action(), Some(PlayerAction::Gather));
+        assert_eq!(
+            PlayerAction::Gather.label_for_grade(g1.grade_enum()),
+            "狩獵"
+        );
+
+        let mut g2 = ProfessionSlot::with_line(BaseLine::Farmer, 0);
+        g2.grade = 2;
+        assert_eq!(
+            PlayerAction::Gather.label_for_grade(g2.grade_enum()),
+            "牧場"
+        );
     }
 
     #[test]
-    fn water_line_focuses_on_water() {
+    fn water_line_draw_water() {
         let slot = ProfessionSlot::with_line(BaseLine::Water, 0);
-        let acts = slot.work_actions();
-        assert!(acts.contains(&PlayerAction::CarryWater));
-        assert!(!acts.contains(&PlayerAction::DrawWater));
-        let mut adv = slot;
-        adv.grade = 1;
-        adv.branch = 0;
-        assert!(adv.work_actions().contains(&PlayerAction::DrawWater));
+        assert_eq!(slot.work_actions(), vec![PlayerAction::DrawWater]);
+        let mut advanced = slot;
+        advanced.grade = 2;
+        assert_eq!(advanced.work_actions(), vec![PlayerAction::DrawWater]);
     }
 
     #[test]
-    fn medical_legend_healer() {
-        let mut slot = ProfessionSlot::with_line(BaseLine::Medical, 5);
-        slot.grade = 2;
-        slot.branch = 0;
-        assert!(slot.is_medical_healer());
+    fn wanderer_explore_only() {
+        let slot = ProfessionSlot::with_line(BaseLine::Wanderer, 0);
+        assert_eq!(slot.work_actions(), vec![PlayerAction::Explore]);
+        assert!(slot.can_do_action(PlayerAction::Explore));
+        assert!(!slot.can_do_action(PlayerAction::Gather));
     }
 
     #[test]
-    fn explore_discovers_basic_line() {
-        let cfg = GameConfig::default();
-        let mut slot = ProfessionSlot::none();
-        let mut stats = Stats::default();
-        let mut max_stats = Stats::default();
-        let mut rng = Rng::new(99);
-        let mut found = 0;
-        for _ in 0..10_000 {
-            slot.line = None;
-            slot.tier = 0;
-            slot.tier_action_count = 0;
-            let roll = after_counterpart_work(
-                &mut slot,
-                &mut stats,
-                &mut max_stats,
-                PlayerAction::Explore,
-                &cfg,
-                &mut rng,
-                cfg.character.stat_cap,
-            );
-            if roll.discover_msg.is_some() {
-                found += 1;
-                assert_eq!(slot.grade, 0);
-                assert!(slot.line.is_some());
+    fn medical_herbalism() {
+        let slot = ProfessionSlot::with_line(BaseLine::Medical, 0);
+        assert_eq!(slot.work_actions(), vec![PlayerAction::Herbalism]);
+    }
+
+    #[test]
+    fn each_line_has_exactly_one_work() {
+        for line in [
+            BaseLine::Farmer,
+            BaseLine::Lumberjack,
+            BaseLine::Miner,
+            BaseLine::Water,
+            BaseLine::Wanderer,
+            BaseLine::Apprentice,
+            BaseLine::Medical,
+        ] {
+            for grade in [0u8, 1, 2] {
+                let mut slot = ProfessionSlot::with_line(line, 3);
+                slot.grade = grade;
+                assert_eq!(slot.work_actions().len(), 1);
             }
         }
-        assert!(found > 0);
-        assert!(found < 500);
+    }
+
+    #[test]
+    fn medical_grade_roles() {
+        let mut med = ProfessionSlot::with_line(BaseLine::Medical, 0);
+        assert!(!med.is_doctor());
+        assert!(!med.is_clergy());
+
+        med.grade = 1;
+        assert!(med.is_doctor());
+        assert!(!med.is_clergy());
+
+        med.grade = 2;
+        assert!(med.is_doctor());
+        assert!(med.is_clergy());
+    }
+
+    #[test]
+    fn tier_up_chance_by_tier() {
+        let cfg = GameConfig::default();
+        assert!((cfg.profession.tier_up_display_chance(0) - 0.0).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(5) - 0.005).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(10) - 0.01).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(3) - 0.003).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(0) - 0.001).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(4) - 0.005).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(9) - 0.01).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_display_chance(0) - 0.0).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_display_chance(10) - 0.001).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_roll_chance(0) - 0.0001).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_roll_chance(9) - 0.001).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tier_pity_thresholds() {
+        let cfg = GameConfig::default();
+        assert_eq!(cfg.profession.tier_pity_threshold(0), 100);
+        assert_eq!(cfg.profession.tier_pity_threshold(1), 200);
+        assert_eq!(cfg.profession.tier_pity_threshold(2), 300);
+        assert_eq!(cfg.profession.tier_pity_threshold(3), 400);
+        assert_eq!(cfg.profession.tier_pity_threshold(9), 1000);
+        assert_eq!(cfg.profession.grade_pity_threshold(0), 3000);
+        assert_eq!(cfg.profession.grade_pity_threshold(1), 10_000);
+        assert_eq!(cfg.profession.grade_pity_threshold(2), 10_000);
+    }
+
+    #[test]
+    fn tier_pity_promotes_at_threshold() {
+        use crate::stats::Stats;
+
+        let cfg = GameConfig::default();
+        let mut slot = ProfessionSlot::with_line(BaseLine::Farmer, 0);
+        slot.tier_action_count = 99;
+        let mut stats = Stats::default();
+        let mut max_stats = Stats::default();
+        max_stats.str = 20;
+        let mut rng = Rng::new(99_999);
+        let roll = after_counterpart_work(
+            &mut slot,
+            &mut stats,
+            &mut max_stats,
+            PlayerAction::Gather,
+            &cfg,
+            &mut rng,
+        );
+        assert!(roll.tier_up_msg.is_some());
+        assert_eq!(slot.tier, 1);
+        assert_eq!(slot.tier_action_count, 0);
+        assert_eq!(slot.grade_action_count, 1);
+    }
+
+    #[test]
+    fn grade_pity_does_not_reset_tier_count() {
+        use crate::stats::Stats;
+
+        let cfg = GameConfig::default();
+        let mut slot = ProfessionSlot::with_line(BaseLine::Farmer, 0);
+        slot.tier_action_count = 50;
+        slot.grade_action_count = 2999;
+        let mut stats = Stats::default();
+        let mut max_stats = Stats::default();
+        max_stats.str = 20;
+        let mut rng = Rng::new(88_888);
+        let roll = after_counterpart_work(
+            &mut slot,
+            &mut stats,
+            &mut max_stats,
+            PlayerAction::Gather,
+            &cfg,
+            &mut rng,
+        );
+        assert!(roll.grade_up_msg.is_some());
+        assert_eq!(slot.grade, 1);
+        assert_eq!(slot.tier_action_count, 51);
+        assert_eq!(slot.grade_action_count, 0);
+    }
+
+    #[test]
+    fn roll_recruit_job_distribution() {
+        let cfg = GameConfig::default();
+        let mut none = 0;
+        let mut t0 = 0;
+        let mut high = 0;
+        for seed in 0..10_000u32 {
+            let job = roll_recruit_job(&mut Rng::new(seed), &cfg.profession);
+            match job.line {
+                None => none += 1,
+                Some(_) if job.tier == 0 => t0 += 1,
+                Some(_) => high += 1,
+            }
+        }
+        assert!((none as f64 / 10_000.0 - 0.90).abs() < 0.02);
+        assert!((t0 as f64 / 10_000.0 - 0.09).abs() < 0.02);
+        assert!((high as f64 / 10_000.0 - 0.01).abs() < 0.01);
     }
 }

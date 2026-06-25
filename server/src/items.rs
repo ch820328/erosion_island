@@ -84,10 +84,10 @@ pub fn use_item(
 ) -> CommandResult {
     match item {
         CampItem::Revival => use_revival(state, config, target_id),
-        CampItem::HpPotion => use_hp_potion(state, config, target_id, rng),
-        CampItem::SpPotion => use_sp_potion(state, config, target_id),
+        CampItem::HpPotion => use_hp_potion(state, target_id),
+        CampItem::SpPotion => use_sp_potion(state, target_id),
         CampItem::Enhancement => use_enhancement(state, config, target_id, rng),
-        CampItem::StabilityPotion => use_stability_potion(state, config, target_id, rng),
+        CampItem::StabilityPotion => use_stability_potion(state, config, target_id),
     }
 }
 
@@ -120,44 +120,39 @@ fn use_revival(state: &mut GameState, config: &GameConfig, target_id: Option<&st
     ))
 }
 
-fn use_hp_potion(
-    state: &mut GameState,
-    config: &GameConfig,
-    target_id: Option<&str>,
-    rng: &mut Rng,
-) -> CommandResult {
+fn use_hp_potion(state: &mut GameState, target_id: Option<&str>) -> CommandResult {
     let Some(tid) = target_id else {
         return fail("請指定使用對象。");
     };
     let Some(idx) = state.agents.iter().position(|a| a.id == tid && a.alive) else {
         return fail("找不到存活夥伴。");
     };
+    if state.agents[idx].hp >= state.agents[idx].max_hp {
+        return fail("HP 已滿，無需使用。");
+    }
     if !CampItem::HpPotion.try_consume(&mut state.inventory) {
         return fail("沒有 HP 藥水。");
     }
-    let h = &config.healing;
-    let gain = rng.float(h.hp_potion_min, h.hp_potion_max);
     let agent = &mut state.agents[idx];
     let before = agent.hp;
-    agent.hp = (agent.hp + gain).min(agent.max_hp);
+    agent.hp = agent.max_hp;
     ok(&format!(
-        "【{}】服用 HP 藥水，恢復 {:.0} HP",
+        "【{}】服用 HP 藥水，HP 補滿（+{:.0}）",
         agent.name,
         agent.hp - before
     ))
 }
 
-fn use_sp_potion(
-    state: &mut GameState,
-    _config: &GameConfig,
-    target_id: Option<&str>,
-) -> CommandResult {
+fn use_sp_potion(state: &mut GameState, target_id: Option<&str>) -> CommandResult {
     let Some(tid) = target_id else {
         return fail("請指定使用對象。");
     };
     let Some(idx) = state.agents.iter().position(|a| a.id == tid && a.alive) else {
         return fail("找不到存活夥伴。");
     };
+    if state.agents[idx].sp >= state.agents[idx].sp_max {
+        return fail("SP 已滿，無需使用。");
+    }
     if !CampItem::SpPotion.try_consume(&mut state.inventory) {
         return fail("沒有 SP 藥水。");
     }
@@ -171,33 +166,43 @@ fn use_sp_potion(
     ))
 }
 
-fn use_stability_potion(
-    state: &mut GameState,
-    config: &GameConfig,
-    target_id: Option<&str>,
-    rng: &mut Rng,
-) -> CommandResult {
+fn use_stability_potion(state: &mut GameState, config: &GameConfig, target_id: Option<&str>) -> CommandResult {
     let Some(tid) = target_id else {
         return fail("請指定使用對象。");
     };
     let Some(idx) = state.agents.iter().position(|a| a.id == tid && a.alive) else {
         return fail("找不到存活夥伴。");
     };
+    if state.agents[idx].mental >= 100.0 {
+        return fail("精神已滿，無需使用。");
+    }
     if !CampItem::StabilityPotion.try_consume(&mut state.inventory) {
         return fail("沒有安定藥。");
     }
-    let h = &config.healing;
-    let mental_gain = rng.float(h.stability_potion_mental_min, h.stability_potion_mental_max);
     let agent = &mut state.agents[idx];
     let before = agent.mental;
-    agent.mental = (agent.mental + mental_gain).min(100.0);
-    agent.stress = (agent.stress - h.stability_potion_stress_relief).max(0.0);
+    agent.mental = 100.0;
+    agent.stress = 0.0;
     agent.sync_mental_state(config);
     ok(&format!(
-        "【{}】服用安定藥，精神 +{:.0}，壓力緩解",
+        "【{}】服用安定藥，精神補滿（+{:.0}）",
         agent.name,
         agent.mental - before
     ))
+}
+
+fn enhancement_eligible_axes(agent: &crate::models::Agent, cap: u8) -> Vec<StatAxis> {
+    const AXES: [StatAxis; 5] = [
+        StatAxis::Str,
+        StatAxis::Agi,
+        StatAxis::Wis,
+        StatAxis::Sta,
+        StatAxis::Luk,
+    ];
+    AXES
+        .into_iter()
+        .filter(|axis| agent.stats.get(*axis) < cap)
+        .collect()
 }
 
 fn use_enhancement(
@@ -212,22 +217,20 @@ fn use_enhancement(
     let Some(idx) = state.agents.iter().position(|a| a.id == tid && a.alive) else {
         return fail("找不到存活夥伴。");
     };
+    let cap = state.agents[idx].stat_cap(config);
+    let eligible = enhancement_eligible_axes(&state.agents[idx], cap);
+    if eligible.is_empty() {
+        return fail("該夥伴五維已達上限，無法使用增強藥水。");
+    }
     if !CampItem::Enhancement.try_consume(&mut state.inventory) {
         return fail("沒有增強藥水。");
     }
-    let cap = config.character.stat_cap;
-    let axes = [
-        StatAxis::Str,
-        StatAxis::Agi,
-        StatAxis::Wis,
-        StatAxis::Sta,
-        StatAxis::Luk,
-    ];
-    let axis = *rng.choice(&axes);
+    let axis = *rng.choice(&eligible);
     let bonus = rng.int(1, 3) as u8;
     let agent = &mut state.agents[idx];
     let cur = agent.stats.get(axis);
     let new_v = (cur + bonus).min(cap);
+    let gained = new_v.saturating_sub(cur);
     agent.stats.set(axis, new_v);
     agent.max_stats.set(axis, agent.max_stats.get(axis).max(new_v));
     let axis_name = match axis {
@@ -239,7 +242,7 @@ fn use_enhancement(
     };
     ok(&format!(
         "【{}】服用增強藥水，{} +{}",
-        agent.name, axis_name, bonus
+        agent.name, axis_name, gained
     ))
 }
 
@@ -249,7 +252,10 @@ fn fail(msg: &str) -> CommandResult {
         message: msg.to_string(),
         log_lines: None,
         recruited: None,
+        agent_id: None,
         tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
         job_discovered: None,
     }
 }
@@ -260,7 +266,10 @@ fn ok(msg: &str) -> CommandResult {
         message: msg.to_string(),
         log_lines: None,
         recruited: None,
+        agent_id: None,
         tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
         job_discovered: None,
     }
 }
@@ -306,5 +315,79 @@ mod tests {
         assert!(s.agents[0].alive);
         assert!(s.agents[0].hp > 0.0);
         assert_eq!(s.inventory.revival_items, 0);
+    }
+
+    #[test]
+    fn hp_and_sp_potions_restore_to_max() {
+        let cfg = GameConfig::default();
+        let mut a = Agent::with_job("a", "測試", Gender::Male, BaseLine::Farmer, 0, &cfg, &mut Rng::new(1));
+        a.hp = 10.0;
+        a.max_hp = 80.0;
+        a.sp = 2;
+        a.sp_max = 10;
+        let mut s = GameState::new(vec![a], &cfg);
+        s.inventory.hp_potions = 1;
+        s.inventory.sp_potions = 1;
+        let mut rng = Rng::new(1);
+        let r = use_item(&mut s, &cfg, CampItem::HpPotion, Some("a"), &mut rng);
+        assert!(r.ok);
+        assert_eq!(s.agents[0].hp, 80.0);
+        let r = use_item(&mut s, &cfg, CampItem::SpPotion, Some("a"), &mut rng);
+        assert!(r.ok);
+        assert_eq!(s.agents[0].sp, 10);
+    }
+
+    #[test]
+    fn stability_potion_restores_mental_to_max() {
+        let cfg = GameConfig::default();
+        let mut a = Agent::with_job("a", "測試", Gender::Male, BaseLine::Farmer, 0, &cfg, &mut Rng::new(1));
+        a.mental = 30.0;
+        a.stress = 50.0;
+        a.sync_mental_state(&cfg);
+        let mut s = GameState::new(vec![a], &cfg);
+        s.inventory.stability_potions = 1;
+        let mut rng = Rng::new(1);
+        let r = use_item(&mut s, &cfg, CampItem::StabilityPotion, Some("a"), &mut rng);
+        assert!(r.ok);
+        assert_eq!(s.agents[0].mental, 100.0);
+        assert_eq!(s.agents[0].stress, 0.0);
+    }
+
+    #[test]
+    fn potions_fail_without_consuming_when_already_full() {
+        let cfg = GameConfig::default();
+        let mut a = Agent::with_job("a", "測試", Gender::Male, BaseLine::Farmer, 0, &cfg, &mut Rng::new(1));
+        a.hp = a.max_hp;
+        a.sp = a.sp_max;
+        a.mental = 100.0;
+        a.stats.str = cfg.character.max_stat_cap();
+        a.stats.agi = cfg.character.max_stat_cap();
+        a.stats.wis = cfg.character.max_stat_cap();
+        a.stats.sta = cfg.character.max_stat_cap();
+        a.stats.luk = cfg.character.max_stat_cap();
+        a.job.tier = 10;
+        a.max_stats = a.stats;
+        let mut s = GameState::new(vec![a], &cfg);
+        s.inventory.hp_potions = 1;
+        s.inventory.sp_potions = 1;
+        s.inventory.stability_potions = 1;
+        s.inventory.enhancement_potions = 1;
+        let mut rng = Rng::new(1);
+
+        let r = use_item(&mut s, &cfg, CampItem::HpPotion, Some("a"), &mut rng);
+        assert!(!r.ok);
+        assert_eq!(s.inventory.hp_potions, 1);
+
+        let r = use_item(&mut s, &cfg, CampItem::SpPotion, Some("a"), &mut rng);
+        assert!(!r.ok);
+        assert_eq!(s.inventory.sp_potions, 1);
+
+        let r = use_item(&mut s, &cfg, CampItem::StabilityPotion, Some("a"), &mut rng);
+        assert!(!r.ok);
+        assert_eq!(s.inventory.stability_potions, 1);
+
+        let r = use_item(&mut s, &cfg, CampItem::Enhancement, Some("a"), &mut rng);
+        assert!(!r.ok);
+        assert_eq!(s.inventory.enhancement_potions, 1);
     }
 }

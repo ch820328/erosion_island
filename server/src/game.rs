@@ -2,13 +2,13 @@
 
 use crate::config::GameConfig;
 use crate::erosion::{apply_loop_erosion, apply_strain, StrainEvent};
-use crate::facilities::{build_facility, upgrade_medical_skill, FacilityKind};
-use crate::healing::execute_heal;
+use crate::facilities::{build_facility, FacilityKind};
 use crate::items::{use_item, CampItem};
 use crate::memory::MemoryKind;
 use crate::models::{Agent, DayReport, DisasterPlan, DisasterType, GameState, MentalState};
 use crate::narrative::soul_erosion::build_soul_digest;
 use crate::resources::{apply_daily_upkeep, execute_action, CommandResult};
+use crate::shop::{purchase_shop_item, ShopItemKind};
 use crate::models::PlayerAction;
 use crate::rng::Rng;
 use crate::scheduler::DisasterScheduler;
@@ -137,23 +137,6 @@ impl GameLoop {
         )
     }
 
-    pub fn issue_heal(&mut self, doctor_id: &str, target_id: &str) -> CommandResult {
-        if self.state.game_over {
-            return game_over_block();
-        }
-        let result = execute_heal(
-            &mut self.state,
-            &self.config,
-            doctor_id,
-            target_id,
-            &mut self.rng,
-        );
-        if result.ok {
-            self.state.floor_economy();
-        }
-        result
-    }
-
     pub fn issue_build_facility(&mut self, agent_id: &str, kind: FacilityKind) -> CommandResult {
         if self.state.game_over {
             return game_over_block();
@@ -161,11 +144,18 @@ impl GameLoop {
         build_facility(&mut self.state, &self.config, agent_id, kind)
     }
 
-    pub fn issue_upgrade_medical(&mut self) -> CommandResult {
+    pub fn issue_purchase_shop(&mut self, kind: ShopItemKind) -> CommandResult {
         if self.state.game_over {
             return game_over_block();
         }
-        upgrade_medical_skill(&mut self.state, &self.config)
+        purchase_shop_item(&mut self.state, &self.config, kind)
+    }
+
+    pub fn issue_upgrade_fort(&mut self) -> CommandResult {
+        if self.state.game_over {
+            return game_over_block();
+        }
+        crate::resources::upgrade_fortification(&mut self.state, &self.config)
     }
 
     pub fn issue_use_item(
@@ -201,20 +191,8 @@ impl GameLoop {
 
     /// 放逐非主角倖存者（自名冊移除）。
     pub fn issue_exile(&mut self, agent_id: &str) -> CommandResult {
-        use crate::models::PROTAGONIST_ID;
-
         if self.state.game_over {
             return game_over_block();
-        }
-        if agent_id == PROTAGONIST_ID {
-            return CommandResult {
-                ok: false,
-                message: "無法放逐主角。".to_string(),
-                log_lines: None,
-                recruited: None,
-                tier_up: None,
-                job_discovered: None,
-            };
         }
         let Some(idx) = self.state.agents.iter().position(|a| a.id == agent_id) else {
             return CommandResult {
@@ -222,10 +200,26 @@ impl GameLoop {
                 message: "找不到該倖存者。".to_string(),
                 log_lines: None,
                 recruited: None,
+                agent_id: None,
                 tier_up: None,
+                grade_up: None,
+                grade_up_tier: None,
                 job_discovered: None,
             };
         };
+        if self.state.agents[idx].is_protagonist {
+            return CommandResult {
+                ok: false,
+                message: "無法放逐主角。".to_string(),
+                log_lines: None,
+                recruited: None,
+                agent_id: None,
+                tier_up: None,
+                grade_up: None,
+                grade_up_tier: None,
+                job_discovered: None,
+            };
+        }
         let name = self.state.agents[idx].name.clone();
         self.state.agents.remove(idx);
         self.state.recompute_passive_rates(&self.config);
@@ -234,7 +228,10 @@ impl GameLoop {
             message: format!("【{}】已被放逐，離開了營地。", name),
             log_lines: None,
             recruited: None,
+            agent_id: None,
             tier_up: None,
+            grade_up: None,
+            grade_up_tier: None,
             job_discovered: None,
         }
     }
@@ -352,7 +349,7 @@ impl GameLoop {
         self.state.facilities = Default::default();
         self.state.mine_shafts = Vec::new();
         self.state.exploration = Default::default();
-        self.state.life_skills = Default::default();
+        self.state.camp_upgrades = Default::default();
         self.state.weather = crate::weather::Weather::random(&mut self.rng);
         self.state.recompute_passive_rates(&self.config);
         self.state.floor_economy();
@@ -414,18 +411,29 @@ fn apply_sequential_disaster_damage(
             let hit = pool;
             pool = 0.0;
             let agent = &mut agents[idx];
-            agent.hp -= hit;
-            if !report.injuries.contains(&name) {
-                report.injuries.push(name);
-            }
-            if hit >= 0.3 * max_hp {
+            let died = agent.apply_hp_loss(hit);
+            if died {
                 apply_strain(agent, StrainEvent::DisasterInjury, config);
                 agent.memory.record(
                     MemoryKind::Injured,
                     day,
                     loop_index,
-                    format!("第 {} 天，在「{}」中身受重傷。", day, disaster_label),
+                    format!("第 {} 天，在「{}」中身亡。", day, disaster_label),
                 );
+                report.casualties.push(name);
+            } else {
+                if !report.injuries.contains(&name) {
+                    report.injuries.push(name);
+                }
+                if hit >= 0.3 * max_hp {
+                    apply_strain(agent, StrainEvent::DisasterInjury, config);
+                    agent.memory.record(
+                        MemoryKind::Injured,
+                        day,
+                        loop_index,
+                        format!("第 {} 天，在「{}」中身受重傷。", day, disaster_label),
+                    );
+                }
             }
         }
     }
@@ -557,7 +565,10 @@ fn game_over_block() -> CommandResult {
         message: "遊戲已結束。使用復活道具復活主角，或開始新局。".to_string(),
         log_lines: None,
         recruited: None,
+        agent_id: None,
         tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
         job_discovered: None,
     }
 }
@@ -576,6 +587,7 @@ mod tests {
             branch,
             tier: 0,
             tier_action_count: 0,
+            grade_action_count: 0,
         }
     }
 
@@ -586,6 +598,7 @@ mod tests {
             branch,
             tier: 0,
             tier_action_count: 0,
+            grade_action_count: 0,
         }
     }
 
@@ -665,6 +678,8 @@ mod tests {
     #[test]
     fn consult_unlocks_only_for_matching_profession() {
         let mut g = GameLoop::new(cast(), GameConfig::default(), 1);
+        g.state.resources.food = 10_000.0;
+        g.state.resources.water = 10_000.0;
         let first = g.state.schedule[0].clone();
         while g.state.current_day < first.disaster_day {
             if g.state.current_day == first.disaster_day - 1 {
@@ -685,6 +700,8 @@ mod tests {
     #[test]
     fn zero_fortification_causes_casualties() {
         let mut g = GameLoop::new(cast(), GameConfig::default(), 2);
+        g.state.resources.food = 10_000.0;
+        g.state.resources.water = 10_000.0;
         g.state.resources.fortification.current = 0.0;
         let reports = g.run_year();
         let total: usize = reports.iter().map(|r| r.casualties.len()).sum();
@@ -740,13 +757,13 @@ mod tests {
     fn build_reduces_disaster_damage() {
         let mut g = GameLoop::new(cast(), GameConfig::default(), 2);
         g.state.resources.wood = 200.0;
+        g.state.resources.stone = 200.0;
         g.state.agents[2].sp = 10;
-        for _ in 0..5 {
-            let r = g.issue_command("a3", PlayerAction::Build);
-            assert!(r.ok);
-        }
+        let r = g.issue_command("a3", PlayerAction::Build);
+        assert!(r.ok);
+        assert_eq!(g.state.agents[2].sp, 0);
         let fort = g.state.resources.fortification.current;
-        assert!(fort > 50.0);
+        assert!(fort >= 100.0);
 
         let first_day = g.state.schedule[0].disaster_day;
         while g.state.current_day < first_day {

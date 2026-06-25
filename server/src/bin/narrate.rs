@@ -5,7 +5,7 @@ use erosion_island::game::GameLoop;
 use erosion_island::models::Agent;
 use erosion_island::narrative::soul_erosion::build_soul_digest;
 use erosion_island::narrative::{LlmEnv, NarrativeContext, Narrator};
-use erosion_island::social::{RelationshipMatrix, PLAYER_ID};
+use erosion_island::social::RelationshipMatrix;
 
 fn cast() -> Vec<Agent> {
     let cfg = GameConfig::default();
@@ -78,7 +78,8 @@ async fn main() {
 
     println!("\n── 朝會發言（LLM 生成）──");
     for agent in game.state.agents.iter().filter(|a| a.alive) {
-        let rels = rel.summary_for(&agent.id, &name_of);
+        let is_commander = |id: &str| game.state.is_commander_id(id);
+        let rels = rel.summary_for(&agent.id, &name_of, is_commander);
         let ctx = NarrativeContext::from_agent(agent, rels, omens_today.clone());
         let line = narrator.morning_briefing(&ctx).await;
         println!(
@@ -90,9 +91,15 @@ async fn main() {
         println!("  {}", line);
     }
 
-    if let Some(me) = game.state.agents.iter().find(|a| a.id == PLAYER_ID && a.alive) {
+    if let Some(me) = game
+        .state
+        .agents
+        .iter()
+        .find(|a| a.is_protagonist && a.alive)
+    {
         println!("\n── 內心獨白（職業專長對話）──");
-        let rels = rel.summary_for(&me.id, &name_of);
+        let is_commander = |id: &str| game.state.is_commander_id(id);
+        let rels = rel.summary_for(&me.id, &name_of, is_commander);
         let ctx = NarrativeContext::from_agent(me, rels, omens_today.clone());
         let reply = narrator
             .talk(&ctx, "這座島還能撐多久？我該先做什麼？")

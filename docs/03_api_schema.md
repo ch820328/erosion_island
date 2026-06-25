@@ -13,7 +13,9 @@
 | 指令/查詢 | **REST（axum）** | 開新局、送出玩家指令、查詢狀態快照 |
 
 > 已實作端點：`GET /api/health`、`GET /api/state`、`POST /api/new`、`POST /api/tick`、
-> `POST /api/talk`（串流）、`POST /api/briefing`（朝會，全員串流）、`POST /api/consult`（職業前兆解鎖）、`GET /ws`。
+> `POST /api/command`、`POST /api/build-facility`、`POST /api/purchase-shop`、
+> `POST /api/upgrade-fort`、`POST /api/use-item`、`POST /api/exile`、
+> `POST /api/consult`、`GET /ws`。
 >
 > WebSocket 訊息格式：`{ "type": ..., "data": ... }`，type 包含：
 > - `snapshot`：連線時的完整狀態
@@ -26,15 +28,21 @@
 
 ---
 
-## 2. REST 端點（草案）
+## 2. REST 端點（已實作）
 
 | Method | Path | 說明 |
 | --- | --- | --- |
-| `POST` | `/api/game` | 開新局（可帶 `seed`、初始陣容），回傳 `GameSnapshot` |
-| `GET`  | `/api/game/:id` | 取得當前 `GameSnapshot` |
-| `POST` | `/api/game/:id/tick` | 前進一天，回傳 `DayReport`（MVP 用，正式版改由排程驅動） |
-| `POST` | `/api/game/:id/command` | 送出玩家當日指令（探索/徵召/建造/處置） |
-| `POST` | `/api/game/:id/save` · `/load` | 跨局持久化 |
+| `GET` | `/api/health` | 健康檢查 |
+| `GET` | `/api/state` | 遊戲快照 |
+| `POST` | `/api/new` | 開新局 `{ seed? }` |
+| `POST` | `/api/tick` | 推進一天 |
+| `POST` | `/api/command` | `{ agentId, action }` — `gather`/`chop_wood`/…（糧食僅 `gather`） |
+| `POST` | `/api/build-facility` | `{ agentId, facility }` 建造設施 |
+| `POST` | `/api/purchase-shop` | `{ item }` 商店購買 |
+| `POST` | `/api/upgrade-fort` | 工事升級（四資源各 `500×2^level`） |
+| `POST` | `/api/use-item` | `{ item, targetId? }` |
+| `POST` | `/api/exile` | `{ agentId }` 放逐 |
+| `POST` | `/api/consult` | 職業前兆解鎖 |
 
 ---
 
@@ -68,10 +76,9 @@
 ## 4. WebSocket 事件（Client → Server）
 
 ```ts
-"command:assign" -> {            // 指派 AI 行動
+"command:assign" -> {            // 已由 REST POST /api/command 取代
   agentId: string;
-  action: "explore" | "recruit" | "gather" | "build" | "rest" | "purge";
-  targetId?: string;
+  action: "gather" | "chop_wood" | "mine" | "draw_water" | "herbalism" | "build" | "explore";
 }
 "chat:talk" -> {                 // 與特定 AI 對話（觸發職業前兆解讀）
   agentId: string;
@@ -79,7 +86,7 @@
 }
 ```
 
-> **職業過濾器**：`chat:talk` 給氣象學家/地質學家時，server 才把該天災的「模糊前兆」升級為「精準預警」回傳；給無關職業則維持模糊。
+> **職業過濾器**：`POST /api/consult` 指派具情報專長的 AI（礦工／流浪者／築城師等），才能把模糊前兆升級為精準預警；無關職業或失智則維持模糊。
 
 ---
 

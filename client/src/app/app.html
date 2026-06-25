@@ -21,86 +21,85 @@
               : '推進一天 ▶'
         }}
       </button>
-      <button (click)="game.newGame(randomSeed())">新局</button>
+      <button
+        type="button"
+        class="new-game"
+        [class.confirm]="newGameConfirm"
+        (click)="onNewGameClick()"
+      >
+        {{ newGameConfirm ? '確定？' : '新局' }}
+      </button>
     </div>
   </header>
 
   <div class="grid">
-    <aside class="scroll-y">
+    <aside class="scroll-y roster-aside">
       <div class="aside-head">
-        <div class="roster-row">
-          <h2>
-            倖存者名冊（{{ game.companions().length }}/{{ game.maxSurvivors() }}）
-          </h2>
-          <button
-            type="button"
-            class="explore-all-btn"
-            [disabled]="!game.canExploreAll()"
-            (click)="game.exploreAll()"
-          >
-            全員探索
-          </button>
-        </div>
-        <div class="items-strip">
-          @for (def of campItemDefs; track def.id) {
-            <button
-              class="item-btn"
-              [class.active]="game.pendingItemUse() === def.id"
-              [disabled]="!campItemCount(game.inventory(), def.id)"
-              (click)="game.startItemUse(def.id)"
-            >
-              {{ def.shortLabel }} ×{{ campItemCount(game.inventory(), def.id) }}
-            </button>
-          }
-        </div>
+        <h2>
+          倖存者名冊（{{ game.companions().length }}/{{ game.maxSurvivors() }}）
+        </h2>
+        <button
+          type="button"
+          class="roster-action-btn smart"
+          title="僅指派倖存者：有職業做對口工作，無職業探索（不含主角）"
+          [disabled]="!game.canAutoExecuteAll()"
+          (click)="game.autoExecuteAll()"
+        >
+          夥伴自動
+        </button>
       </div>
-      @if (game.pendingItemUse(); as item) {
-        <p class="item-pending">
-          已選 {{ itemLabels[item] }}，點下方人物卡使用
-          <button type="button" class="item-btn link" (click)="game.cancelItemUse()">
-            取消
-          </button>
-        </p>
-      }
-      @if (game.pendingHealDoctor(); as doc) {
-        <p class="item-pending heal-pending">
-          已選【{{ doc.name }}】治療，點下方受傷夥伴
-          <button type="button" class="item-btn link" (click)="game.cancelHeal()">
-            取消
-          </button>
-        </p>
-      }
       <div class="agent-grid">
         @for (a of game.companions(); track a.id) {
           <div class="agent-cell">
             <app-agent-card
               [agent]="a"
-              (command)="game.command(a.id, $event)"
+              [gradeUpGlowTier]="game.gradeUpGlowTier(a.id)"
               (exile)="game.exile(a.id)"
             />
-            @if (!a.alive) {
-              <div class="dead-tag">已死亡</div>
-            }
           </div>
         }
       </div>
     </aside>
 
-    <main>
-      @if (game.protagonistAgent(); as p) {
-        <div class="protagonist-block">
-          <h2 class="protagonist-label">主角</h2>
-          <div class="protagonist-card">
-            <app-agent-card
-              [agent]="p"
-              (command)="game.command(p.id, $event)"
-            />
-            @if (!p.alive) {
-              <div class="dead-tag">已死亡</div>
-            }
+    <main class="center-column">
+      <div class="protagonist-header">
+        @if (game.protagonistAgent(); as p) {
+          <div class="protagonist-row">
+            <div class="protagonist-block">
+              <h2 class="protagonist-label">主角</h2>
+              <div class="protagonist-card">
+                <app-agent-card
+                  [agent]="p"
+                  [gradeUpGlowTier]="game.gradeUpGlowTier(p.id)"
+                  (command)="game.command(p.id, $event)"
+                />
+              </div>
+            </div>
+            <div class="protagonist-tools">
+              <div class="items-strip">
+                @for (def of campItemDefs; track def.id) {
+                  <button
+                    class="item-btn"
+                    [class.active]="game.pendingItemUse() === def.id"
+                    [disabled]="!campItemCount(game.inventory(), def.id)"
+                    (click)="game.startItemUse(def.id)"
+                  >
+                    {{ def.shortLabel }} ×{{ campItemCount(game.inventory(), def.id) }}
+                  </button>
+                }
+              </div>
+            </div>
           </div>
-        </div>
-      }
+        }
+        @if (game.pendingItemUse(); as item) {
+          <p class="item-pending">
+            已選 {{ itemLabels[item] }}，點左側人物卡使用
+            <button type="button" class="item-btn link" (click)="game.cancelItemUse()">
+              取消
+            </button>
+          </p>
+        }
+      </div>
       <app-log-console [messages]="game.messages()" />
     </main>
 
@@ -169,10 +168,9 @@
           >
         </div>
       </div>
-      <app-production-facilities />
       <div class="fort-gauge">
         <div class="fort-head">
-          <span class="fort-label">🛡️ 工事</span>
+          <span class="fort-label">🛡️ 工事 Lv.{{ fortLevel() }}</span>
           <span class="fort-val">{{
             fmtPair(
               game.resources().fortification.current,
@@ -182,6 +180,26 @@
         </div>
         <div class="fort-track">
           <div class="fort-fill" [style.width.%]="fortPct()"></div>
+        </div>
+        <div class="fort-actions">
+          <button
+            type="button"
+            class="fort-btn fort-repair"
+            [disabled]="game.gameOver() || !canRepairFort()"
+            [title]="fortRepairTooltip()"
+            (click)="repairFort()"
+          >
+            修理
+          </button>
+          <button
+            type="button"
+            class="fort-btn fort-upgrade"
+            [disabled]="game.gameOver() || !canUpgradeFort()"
+            [title]="fortUpgradeTooltip()"
+            (click)="upgradeFort()"
+          >
+            升級
+          </button>
         </div>
       </div>
       <app-camp-panel />

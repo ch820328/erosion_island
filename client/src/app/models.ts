@@ -1,6 +1,6 @@
 // 前後端共用契約（對應 docs/03_api_schema.md、docs/05_stats_economy.md）。
 
-export const PROTAGONIST_ID = 'player';
+export const PROTAGONIST_ID = 'player'; // 舊存檔相容；新局以 is_protagonist 辨識
 
 export type Gender = 'male' | 'female';
 
@@ -38,6 +38,7 @@ export interface ProfessionSlot {
   branch?: number;
   tier: number;
   tier_action_count?: number;
+  grade_action_count?: number;
   /** @deprecated 舊欄位 */
   kind?: BaseLine | null;
 }
@@ -47,7 +48,9 @@ export interface Agent {
   name: string;
   gender: Gender;
   job: ProfessionSlot;
-  /** 後端計算：依 0～5 階解鎖 3～6 項工作（不含探索／休整）。 */
+  /** 後端計算：對口工作（升階用）。 */
+  counterpart_action?: PlayerAction;
+  /** 後端計算：職業對口工作（通常一項；流浪者對口為探索）。 */
   work_actions?: PlayerAction[];
   action_labels?: Partial<Record<PlayerAction, string>>;
   job_display?: string;
@@ -76,6 +79,20 @@ export interface Agent {
 export interface Fortification {
   current: number;
   max: number;
+  level?: number;
+}
+
+export interface FortUpgradeCost {
+  food: number;
+  water: number;
+  wood: number;
+  stone: number;
+}
+
+export interface FortRepairCost {
+  wood: number;
+  stone: number;
+  gain: number;
 }
 
 export interface Resources {
@@ -101,6 +118,18 @@ export interface Facilities {
   sawmills: number;
   greenhouses: number;
   tcm_clinics: number;
+  game_rooms: number;
+}
+
+export interface CampUpgrades {
+  meditation_orbs: number;
+  recovery_orbs: number;
+  stability_orbs: number;
+  str_crystals: number;
+  agi_crystals: number;
+  wis_crystals: number;
+  sta_crystals: number;
+  luk_crystals: number;
 }
 
 export interface MineShaft {
@@ -110,12 +139,6 @@ export interface MineShaft {
 export interface ExplorationState {
   rivers_unlocked: number;
   mines_unlocked: number;
-}
-
-export interface LifeSkillsView {
-  medicalUpgrade: number;
-  medicalMax: number;
-  medicalEffective: number;
 }
 
 export interface PassiveRates {
@@ -186,22 +209,40 @@ export function formatPair(current: number, max: number): string {
 }
 
 export interface ProfessionRules {
-  jobDiscoveryChance: number;
+  spawnNone: number;
+  spawnTier0: number;
+  spawnTierHigh: number;
+  /** @deprecated 悟職業已併入野外遭遇 */
+  jobDiscoveryChance?: number;
+  gradeUpChancePerTier: number;
+  tierUpChancePerTier: number;
+  /** @deprecated 同 gradeUpChancePerTier */
+  gradeUpChance: number;
+  /** @deprecated 同 gradeUpChancePerTier */
   promoteChance: number;
   tierBaseChance: number;
   tierChancePer10Actions: number;
   tierPityCount: number;
+  tierPityCounts: number[];
+  gradePityCounts: number[];
   maxTier: number;
   protagonistMaxGrade: number;
 }
 
 export const DEFAULT_PROFESSION_RULES: ProfessionRules = {
-  jobDiscoveryChance: 0.01,
-  promoteChance: 0.001,
+  spawnNone: 0.9,
+  spawnTier0: 0.09,
+  spawnTierHigh: 0.01,
+  gradeUpChancePerTier: 0.0001,
+  tierUpChancePerTier: 0.001,
+  gradeUpChance: 0.0001,
+  promoteChance: 0.0001,
   tierBaseChance: 0.0001,
   tierChancePer10Actions: 0.0001,
   tierPityCount: 500,
-  maxTier: 5,
+  tierPityCounts: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
+  gradePityCounts: [3000, 10000],
+  maxTier: 10,
   protagonistMaxGrade: 4,
 };
 
@@ -212,18 +253,23 @@ export interface Snapshot {
   gameOver?: boolean;
   livingCount: number;
   maxSurvivors?: number;
+  statCap?: number;
+  statCapsByTier?: number[];
   resources: Resources;
   inventory?: Inventory;
   facilities?: Facilities;
+  campUpgrades?: CampUpgrades;
   mineShafts?: MineShaft[];
   exploration?: ExplorationState;
-  lifeSkills?: LifeSkillsView;
   passiveRates?: PassiveRates;
   passiveBreakdown?: PassiveBreakdown;
   dailyDelta?: DailyDelta;
   dailyHerbDelta?: number;
   facilityCosts?: FacilityCosts;
   facilityBuildable?: FacilityBuildable;
+  shopCosts?: ShopCosts;
+  fortUpgradeCost?: FortUpgradeCost;
+  fortRepairCost?: FortRepairCost;
   weather?: WeatherKind;
   professionRules?: ProfessionRules;
   omens: string[];
@@ -232,16 +278,21 @@ export interface Snapshot {
 
 export type PlayerAction =
   | 'gather'
-  | 'hunt'
   | 'chop_wood'
   | 'build'
-  | 'rest'
   | 'explore'
   | 'mine'
-  | 'carry_water'
   | 'draw_water'
-  | 'intel'
-  | 'repair';
+  | 'herbalism';
+
+export const PROTAGONIST_WORK_ACTIONS: PlayerAction[] = [
+  'gather',
+  'chop_wood',
+  'mine',
+  'draw_water',
+  'herbalism',
+  'explore',
+];
 
 export type WeatherKind =
   | 'hot'
@@ -278,7 +329,18 @@ export type FacilityKind =
   | 'sawmill'
   | 'farm'
   | 'greenhouse'
-  | 'tcm_clinic';
+  | 'tcm_clinic'
+  | 'game_room';
+
+export type ShopItemKind =
+  | 'meditation_orb'
+  | 'recovery_orb'
+  | 'stability_orb'
+  | 'str_crystal'
+  | 'agi_crystal'
+  | 'wis_crystal'
+  | 'sta_crystal'
+  | 'luk_crystal';
 
 export type CampItem = 'revival' | 'hp_potion' | 'sp_potion' | 'enhancement' | 'stability_potion';
 
@@ -347,16 +409,12 @@ export function campItemCount(inv: Inventory, item: CampItem): number {
 
 export const ACTION_LABEL: Record<PlayerAction, string> = {
   gather: '採集',
-  hunt: '狩獵',
   chop_wood: '伐木',
-  build: '建造',
-  rest: '休整',
+  build: '修繕',
   explore: '探索',
   mine: '挖礦',
-  carry_water: '採水',
   draw_water: '引水',
-  intel: '情報',
-  repair: '修繕',
+  herbalism: '採藥',
 };
 
 export const FACILITY_LABEL: Record<FacilityKind, string> = {
@@ -365,7 +423,8 @@ export const FACILITY_LABEL: Record<FacilityKind, string> = {
   sawmill: '伐木機',
   farm: '農田',
   greenhouse: '培養間',
-  tcm_clinic: '中醫診所',
+  tcm_clinic: '外科診所',
+  game_room: '精神科診所',
 };
 
 export const FACILITY_KINDS: FacilityKind[] = [
@@ -375,7 +434,105 @@ export const FACILITY_KINDS: FacilityKind[] = [
   'farm',
   'greenhouse',
   'tcm_clinic',
+  'game_room',
 ];
+
+export interface ShopCost {
+  food: number;
+  water: number;
+  wood: number;
+  stone: number;
+  herbs: number;
+}
+
+export type ShopCosts = Record<ShopItemKind, ShopCost>;
+
+export interface ShopItemDef {
+  id: ShopItemKind;
+  label: string;
+  hint: string;
+  upgradeKey: keyof CampUpgrades;
+}
+
+export const SHOP_ITEM_DEFS: readonly ShopItemDef[] = [
+  {
+    id: 'meditation_orb',
+    label: '冥想球',
+    hint: '全隊 SP 上限+3、每日 SP+1',
+    upgradeKey: 'meditation_orbs',
+  },
+  {
+    id: 'recovery_orb',
+    label: '回復球',
+    hint: '全隊 HP 上限+10、每日 HP+5',
+    upgradeKey: 'recovery_orbs',
+  },
+  {
+    id: 'stability_orb',
+    label: '安定球',
+    hint: '每日全隊精神+5（每顆累加，無上限提升）',
+    upgradeKey: 'stability_orbs',
+  },
+  {
+    id: 'str_crystal',
+    label: '力量水晶',
+    hint: '全隊力量+1',
+    upgradeKey: 'str_crystals',
+  },
+  {
+    id: 'agi_crystal',
+    label: '敏捷水晶',
+    hint: '全隊敏捷+1',
+    upgradeKey: 'agi_crystals',
+  },
+  {
+    id: 'wis_crystal',
+    label: '智慧水晶',
+    hint: '全隊智慧+1',
+    upgradeKey: 'wis_crystals',
+  },
+  {
+    id: 'sta_crystal',
+    label: '耐力水晶',
+    hint: '全隊耐力+1',
+    upgradeKey: 'sta_crystals',
+  },
+  {
+    id: 'luk_crystal',
+    label: '幸運水晶',
+    hint: '全隊幸運+1',
+    upgradeKey: 'luk_crystals',
+  },
+];
+
+export const SHOP_ITEM_KINDS: ShopItemKind[] = SHOP_ITEM_DEFS.map((d) => d.id);
+
+export const DEFAULT_ORB_SHOP_COST: ShopCost = {
+  food: 100,
+  water: 100,
+  wood: 100,
+  stone: 100,
+  herbs: 100,
+};
+
+export const DEFAULT_CRYSTAL_SHOP_COST: ShopCost = {
+  food: 50,
+  water: 50,
+  wood: 50,
+  stone: 50,
+  herbs: 50,
+};
+
+export const DEFAULT_SHOP_COSTS: ShopCosts = Object.fromEntries(
+  SHOP_ITEM_KINDS.map((k) => [
+    k,
+    {
+      ...(k.endsWith('_orb')
+        ? DEFAULT_ORB_SHOP_COST
+        : DEFAULT_CRYSTAL_SHOP_COST),
+    },
+  ]),
+) as ShopCosts;
 
 export interface BuildCost {
   wood: number;
@@ -395,6 +552,7 @@ export const DEFAULT_FACILITY_COSTS: FacilityCosts = {
   farm: { wood: 10, stone: 5 },
   greenhouse: { wood: 10, stone: 5 },
   tcm_clinic: { wood: 8, stone: 7 },
+  game_room: { wood: 8, stone: 7 },
 };
 
 export interface CommandResult {
@@ -402,7 +560,11 @@ export interface CommandResult {
   message: string;
   log_lines?: string[];
   recruited?: Agent;
+  agentId?: string;
   tier_up?: string;
+  grade_up?: string;
+  /** 升等當下職業階 0～10，光暈強度。 */
+  gradeUpTier?: number;
   job_discovered?: string;
 }
 
@@ -441,7 +603,7 @@ export const BASE_LINE_LABEL: Record<BaseLine, string> = {
 
 const BASE_LINES = new Set<BaseLine>(Object.keys(BASE_LINE_LABEL) as BaseLine[]);
 
-/** 舊版 13 職業 → 新體系 line / grade / branch */
+/** 舊版 13 職業存檔 → 新體系 line / grade / branch（僅顯示遷移用） */
 const LEGACY_KIND_MAP: Record<
   string,
   { line: BaseLine; grade?: number; branch?: number }
@@ -497,45 +659,27 @@ function normalizeJobSlot(
     branch: Number.isFinite(branch) ? branch : 0,
     tier: Number.isFinite(tier) ? tier : 0,
     tier_action_count: Number(jobRaw?.tier_action_count ?? 0),
+    grade_action_count: Number(jobRaw?.grade_action_count ?? 0),
   };
 }
 
-export function professionTitle(
-  line: BaseLine,
-  grade: number,
-  branch: number,
-): string {
-  const g = grade;
-  const b = branch;
+export function professionTitle(line: BaseLine, grade: number, _branch = 0): string {
+  const g = Math.min(2, Math.max(0, Math.floor(grade)));
   switch (line) {
     case 'farmer':
-      if (g === 0) return '農民';
-      if (g === 1) return ['獵人', '農師', '藥農'][b] ?? '農民';
-      return ['神獵', '豐收使', '藥王'][b] ?? '農民';
+      return ['農民', '農師', '豐收使'][g] ?? '農民';
     case 'lumberjack':
-      if (g === 0) return '樵夫';
-      if (g === 1) return b === 0 ? '木匠' : '守林人';
-      return b === 0 ? '大匠' : '森守';
+      return ['樵夫', '木匠', '大匠'][g] ?? '樵夫';
     case 'miner':
-      if (g === 0) return '礦工';
-      if (g === 1) return ['石匠', '地質師', '工頭'][b] ?? '礦工';
-      return ['築基師', '地脈者', '礦山主'][b] ?? '礦工';
+      return ['礦工', '工頭', '礦山主'][g] ?? '礦工';
     case 'water':
-      if (g === 0) return '担水人';
-      if (g === 1) return ['引水师', '水夫', '尋泉人'][b] ?? '担水人';
-      return ['泉誓者', '載泉使', '開渠者'][b] ?? '担水人';
+      return ['担水人', '引水师', '泉誓者'][g] ?? '担水人';
     case 'wanderer':
-      if (g === 0) return '流浪者';
-      if (g === 1) return ['探險家', '博物學家', '斥候'][b] ?? '流浪者';
-      return ['開拓者', '野外專家', '尋路者'][b] ?? '流浪者';
+      return ['流浪者', '探險家', '開拓者'][g] ?? '流浪者';
     case 'apprentice':
-      if (g === 0) return '學徒';
-      if (g === 1) return ['學者', '士兵', '工程學徒'][b] ?? '學徒';
-      return ['賢者', '守城將', '築城師'][b] ?? '學徒';
+      return ['學徒', '工匠', '築城師'][g] ?? '學徒';
     case 'medical':
-      if (g === 0) return '药童';
-      if (g === 1) return ['護工', '調劑師', '行脚医'][b] ?? '药童';
-      return ['神職者', '藥聖', '華陀使'][b] ?? '药童';
+      return ['药童', '藥師', '藥聖'][g] ?? '药童';
     default:
       return BASE_LINE_LABEL[line as BaseLine] ?? '未知職業';
   }
@@ -555,7 +699,7 @@ export function protagonistNextTitle(grade: number, maxGrade = 4): string | null
 }
 
 export function protagonistDisplay(tier: number, grade: number): string {
-  return `${Math.min(tier, 5)}階${protagonistTitle(grade)}`;
+  return `${tier}階${protagonistTitle(grade)}`;
 }
 
 export function jobDisplay(
@@ -577,18 +721,80 @@ export function jobDisplay(
   return `${tier}階${title}`;
 }
 
-export function isMedicalHealer(agent: Agent): boolean {
-  if (agent.is_protagonist) return true;
-  const line = agent.job?.line ?? agent.job?.kind;
-  return (
-    line === 'medical' &&
-    (agent.job.grade ?? 0) >= 2 &&
-    (agent.job.branch ?? 0) === 0
-  );
+/** 職業系排序（與後端 BaseLine::BASIC_POOL 一致）。 */
+const BASE_LINE_ORDER: readonly BaseLine[] = [
+  'farmer',
+  'lumberjack',
+  'miner',
+  'water',
+  'wanderer',
+  'apprentice',
+  'medical',
+];
+
+export function agentJobLine(agent: Agent): BaseLine | null {
+  const line = agent.job?.line ?? agent.job?.kind ?? null;
+  return line ?? null;
 }
 
+/** 倖存者名冊：有職業者在前，同系再依階級／生等／姓名。 */
+export function compareAgentsByProfession(a: Agent, b: Agent): number {
+  const aHas = agentJobLine(a) !== null ? 0 : 1;
+  const bHas = agentJobLine(b) !== null ? 0 : 1;
+  if (aHas !== bHas) return aHas - bHas;
+
+  const lineRank = (line: BaseLine | null): number => {
+    if (line === null) return BASE_LINE_ORDER.length;
+    const idx = BASE_LINE_ORDER.indexOf(line);
+    return idx >= 0 ? idx : BASE_LINE_ORDER.length;
+  };
+  const lineCmp = lineRank(agentJobLine(a)) - lineRank(agentJobLine(b));
+  if (lineCmp !== 0) return lineCmp;
+
+  const tierA = a.job?.tier ?? 0;
+  const tierB = b.job?.tier ?? 0;
+  if (tierB !== tierA) return tierB - tierA;
+
+  const gradeA = a.job?.grade ?? 0;
+  const gradeB = b.job?.grade ?? 0;
+  if (gradeB !== gradeA) return gradeB - gradeA;
+
+  return a.name.localeCompare(b.name, 'zh-Hant');
+}
+
+export function isDoctor(agent: Agent): boolean {
+  const line = agent.job?.line ?? agent.job?.kind;
+  return line === 'medical' && (agent.job.grade ?? 0) >= 1;
+}
+
+export function isClergy(agent: Agent): boolean {
+  const line = agent.job?.line ?? agent.job?.kind;
+  return line === 'medical' && (agent.job.grade ?? 0) >= 2;
+}
+
+/** @deprecated 使用 isDoctor */
+export function isMedicalHealer(agent: Agent): boolean {
+  return isDoctor(agent);
+}
+
+export function tierUpDisplayChance(tier: number, rules: ProfessionRules): number {
+  const t = Math.min(tier, rules.maxTier);
+  return t * rules.tierUpChancePerTier;
+}
+
+export function gradeUpDisplayChance(tier: number, rules: ProfessionRules): number {
+  const t = Math.min(tier, rules.maxTier);
+  return t * rules.gradeUpChancePerTier;
+}
+
+/** @deprecated 使用 gradeUpDisplayChance(agent.job.tier, rules) */
+export function gradeUpChance(rules: ProfessionRules): number {
+  return rules.gradeUpChancePerTier;
+}
+
+/** @deprecated 使用 tierUpDisplayChance / gradeUpDisplayChance */
 export function tierChanceAt(_count: number, rules: ProfessionRules): number {
-  return rules.promoteChance;
+  return rules.gradeUpChancePerTier;
 }
 
 export function formatPercent(rate: number): string {
@@ -597,9 +803,9 @@ export function formatPercent(rate: number): string {
   return `${(rate * 100).toFixed(6)}%`;
 }
 
-export function nextTierLabel(tier: number, grade?: number): string {
-  if (tier < 5) return `${tier + 1}階`;
-  if ((grade ?? 0) < 2) return '升等';
+export function nextTierLabel(tier: number, grade?: number, maxTier = 10): string {
+  if (tier < maxTier) return `${tier + 1}階`;
+  if ((grade ?? 0) < 2) return '升等（進階→傳奇）';
   return '—';
 }
 
@@ -611,6 +817,11 @@ export const MENTAL_LABEL: Record<MentalState, string> = {
   broken: '崩潰',
   dementia: '崩潰',
 };
+
+/** 精神狀態最差（崩潰）— 用於人物卡警示外框。 */
+export function isWorstMentalState(state: MentalState): boolean {
+  return state === 'broken' || state === 'dementia';
+}
 
 export const GENDER_LABEL: Record<Gender, string> = {
   male: '男',
@@ -625,10 +836,60 @@ export const STAT_LABEL = {
   luk: '運',
 } as const;
 
+export const STAT_KEYS = Object.keys(STAT_LABEL) as (keyof Stats)[];
+
+export const DEFAULT_STAT_CAPS_BY_TIER = [20, 30, 40, 50, 65, 80, 95, 110, 130, 150, 200];
+
+/** @deprecated 使用 statCapForTier */
+export const DEFAULT_STAT_CAP = 200;
+
+export function statCapForTier(
+  tier: number,
+  caps: readonly number[] = DEFAULT_STAT_CAPS_BY_TIER,
+): number {
+  const t = Math.max(0, Math.floor(tier));
+  if (t < caps.length) return caps[t]!;
+  return caps[caps.length - 1] ?? 200;
+}
+
+export function agentStatCap(
+  agent: Agent,
+  caps: readonly number[] = DEFAULT_STAT_CAPS_BY_TIER,
+): number {
+  return statCapForTier(agent.job?.tier ?? 0, caps);
+}
+
+/** 該夥伴使用此道具是否仍有實際收益（與後端 use_item 對齊）。 */
+export function agentCanBenefitFromItem(
+  agent: Agent,
+  item: CampItem,
+  statCaps: readonly number[] = DEFAULT_STAT_CAPS_BY_TIER,
+): boolean {
+  switch (item) {
+    case 'revival':
+      return !agent.alive;
+    case 'hp_potion':
+      return agent.alive && agent.hp < agent.max_hp;
+    case 'sp_potion':
+      return agent.alive && agent.sp < agent.sp_max;
+    case 'stability_potion':
+      return agent.alive && agent.mental < 100;
+    case 'enhancement':
+      return (
+        agent.alive &&
+        STAT_KEYS.some((k) => agent.stats[k] < agentStatCap(agent, statCaps))
+      );
+    default:
+      return false;
+  }
+}
+
 /** 是否可執行探索（一次耗盡 SP）。 */
 export function canExplore(agent: Agent): boolean {
   if (!agent.alive) return false;
-  if (agent.mental_state === 'broken') return false;
+  if (agent.mental_state === 'broken' || agent.mental_state === 'paranoid') {
+    return false;
+  }
   if (agent.rested_today) return false;
   if ((agent.sp ?? 0) <= 0) return false;
   return canDoAction(agent, 'explore');
@@ -637,35 +898,21 @@ export function canExplore(agent: Agent): boolean {
 /** 與後端 `Agent::can_do_action` 對齊。 */
 export function canDoAction(agent: Agent, action: PlayerAction): boolean {
   if (!agent.alive) return false;
-  if (agent.mental_state === 'broken') return action === 'rest';
-  if (action === 'rest' || action === 'explore') return true;
   if (
-    action === 'intel' &&
-    (agent.mental_state === 'paranoid' || agent.mental_state === 'dementia')
+    agent.mental_state === 'broken' ||
+    agent.mental_state === 'paranoid'
   ) {
     return false;
   }
+  if (action === 'explore') return true;
 
   if (agent.is_protagonist) {
-    const work =
-      agent.work_actions ??
-      ([
-        'gather',
-        'hunt',
-        'chop_wood',
-        'build',
-        'mine',
-        'carry_water',
-        'draw_water',
-        'intel',
-        'repair',
-      ] as PlayerAction[]);
-    return work.includes(action);
+    return PROTAGONIST_WORK_ACTIONS.includes(action);
   }
 
   const line = agent.job?.line ?? agent.job?.kind ?? null;
   if (line === null) {
-    return action === 'gather' || action === 'carry_water';
+    return false;
   }
   if (agent.work_actions?.length) {
     return agent.work_actions.includes(action);
@@ -676,39 +923,83 @@ export function canDoAction(agent: Agent, action: PlayerAction): boolean {
 export function allowedActions(agent: Agent): PlayerAction[] {
   const all: PlayerAction[] = [
     'gather',
-    'hunt',
     'chop_wood',
     'build',
-    'repair',
     'explore',
     'mine',
-    'carry_water',
     'draw_water',
-    'intel',
-    'rest',
+    'herbalism',
   ];
   return all.filter((a) => canDoAction(agent, a));
 }
 
-/** 人物卡左側工作按鈕（不含探索／休整；依 0～5 階 3～6 項）。 */
+/** 人物卡左側：職業對口工作（僅一項）。 */
 export function cardWorkActions(agent: Agent): PlayerAction[] {
+  if (agent.mental_state === 'broken' || agent.mental_state === 'paranoid') {
+    return [];
+  }
   if (agent.work_actions?.length) {
     return agent.work_actions.filter((a) => canDoAction(agent, a));
   }
-  const line = agent.job?.line ?? agent.job?.kind ?? null;
-  if (line === null) {
-    return (['gather', 'carry_water'] as PlayerAction[]).filter((a) =>
-      canDoAction(agent, a),
-    );
+  if (agent.is_protagonist) {
+    return PROTAGONIST_WORK_ACTIONS.filter((a) => canDoAction(agent, a));
   }
   return [];
 }
 
-/** 探索／休整：全員常駐；崩潰僅休整。 */
+/** 探索：全員常駐（偏執／崩潰除外）；對口已是探索的職業不重複顯示。 */
 export function cardGlobalActions(agent: Agent): PlayerAction[] {
   if (!agent.alive) return [];
-  if (agent.mental_state === 'broken') return ['rest'];
-  return ['explore', 'rest'];
+  if (agent.mental_state === 'broken' || agent.mental_state === 'paranoid') {
+    return [];
+  }
+  if (cardWorkActions(agent).includes('explore')) return [];
+  return ['explore'];
+}
+
+/** 智能執行：依職業自動選對口工作；無職業則探索。 */
+export function autoExecuteAction(agent: Agent): PlayerAction | null {
+  if (!agent.alive) return null;
+
+  if (agent.mental_state === 'broken' || agent.mental_state === 'paranoid') {
+    return null;
+  }
+
+  if (agent.rested_today) return null;
+
+  const line = agent.job?.line ?? agent.job?.kind ?? null;
+  if (line === null && !agent.is_protagonist) {
+    return canExplore(agent) ? 'explore' : null;
+  }
+
+  if ((agent.sp ?? 0) <= 0) return null;
+
+  const cp = agent.counterpart_action;
+  if (cp && canDoAction(agent, cp)) {
+    return cp;
+  }
+
+  const works = cardWorkActions(agent);
+  if (works.length) return works[0];
+
+  return canExplore(agent) ? 'explore' : null;
+}
+
+export function canAutoExecute(agent: Agent): boolean {
+  return autoExecuteAction(agent) !== null;
+}
+
+/** 自動執行佇列：每人一次指令（後端會耗盡 SP）；有職業做對口工作，無職業則探索。 */
+export function buildExecuteAllTasks(
+  agents: Agent[],
+): { id: string; action: PlayerAction }[] {
+  const tasks: { id: string; action: PlayerAction }[] = [];
+  for (const a of agents) {
+    const action = autoExecuteAction(a);
+    if (!action) continue;
+    tasks.push({ id: a.id, action });
+  }
+  return tasks;
 }
 
 const DEFAULT_STATS: Stats = { str: 10, agi: 10, wis: 10, sta: 10, luk: 10 };
@@ -738,6 +1029,7 @@ export function normalizeAgent(raw: Record<string, unknown>): Agent {
     gender: (raw['gender'] as Gender | undefined) ?? 'male',
     job,
     work_actions: raw['work_actions'] as PlayerAction[] | undefined,
+    counterpart_action: raw['counterpart_action'] as PlayerAction | undefined,
     action_labels: raw['action_labels'] as
       | Partial<Record<PlayerAction, string>>
       | undefined,
@@ -780,6 +1072,7 @@ export function normalizeResources(raw: Record<string, unknown>): Resources {
     fortification: {
       current: floorAmt(fortification.current),
       max: floorAmt(fortification.max),
+      level: Number(fortification.level ?? 0),
     },
   };
 }
@@ -810,6 +1103,45 @@ function normalizeFacilityCosts(raw: unknown): FacilityCosts {
     farm: pick('farm'),
     greenhouse: pick('greenhouse'),
     tcm_clinic: pick('tcm_clinic'),
+    game_room: pick('game_room'),
+  };
+}
+
+function normalizeShopCosts(raw: unknown): ShopCosts {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const pick = (key: ShopItemKind): ShopCost => {
+    const c = r[key] as Record<string, unknown> | undefined;
+    return {
+      food: floorAmt(Number(c?.['food'] ?? DEFAULT_SHOP_COSTS[key].food)),
+      water: floorAmt(Number(c?.['water'] ?? DEFAULT_SHOP_COSTS[key].water)),
+      wood: floorAmt(Number(c?.['wood'] ?? DEFAULT_SHOP_COSTS[key].wood)),
+      stone: floorAmt(Number(c?.['stone'] ?? DEFAULT_SHOP_COSTS[key].stone)),
+      herbs: floorAmt(Number(c?.['herbs'] ?? DEFAULT_SHOP_COSTS[key].herbs)),
+    };
+  };
+  return {
+    meditation_orb: pick('meditation_orb'),
+    recovery_orb: pick('recovery_orb'),
+    stability_orb: pick('stability_orb'),
+    str_crystal: pick('str_crystal'),
+    agi_crystal: pick('agi_crystal'),
+    wis_crystal: pick('wis_crystal'),
+    sta_crystal: pick('sta_crystal'),
+    luk_crystal: pick('luk_crystal'),
+  };
+}
+
+function normalizeCampUpgrades(raw: unknown): CampUpgrades {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  return {
+    meditation_orbs: Number(r['meditation_orbs'] ?? 0),
+    recovery_orbs: Number(r['recovery_orbs'] ?? 0),
+    stability_orbs: Number(r['stability_orbs'] ?? 0),
+    str_crystals: Number(r['str_crystals'] ?? 0),
+    agi_crystals: Number(r['agi_crystals'] ?? 0),
+    wis_crystals: Number(r['wis_crystals'] ?? 0),
+    sta_crystals: Number(r['sta_crystals'] ?? 0),
+    luk_crystals: Number(r['luk_crystals'] ?? 0),
   };
 }
 
@@ -823,7 +1155,8 @@ function normalizeFacilityBuildable(raw: unknown): FacilityBuildable {
     sawmill: pick('sawmill', true),
     farm: pick('farm', true),
     greenhouse: pick('greenhouse', true),
-    tcm_clinic: pick('tcm_clinic', true),
+    tcm_clinic: pick('tcm_clinic', false),
+    game_room: pick('game_room', false),
   };
 }
 
@@ -860,11 +1193,31 @@ function normalizePassiveBreakdown(raw: unknown): PassiveBreakdown {
 function normalizeProfessionRules(raw: unknown): ProfessionRules {
   const r = (raw ?? {}) as Record<string, unknown>;
   return {
-    jobDiscoveryChance: Number(
-      r['jobDiscoveryChance'] ?? DEFAULT_PROFESSION_RULES.jobDiscoveryChance,
+    spawnNone: Number(r['spawnNone'] ?? DEFAULT_PROFESSION_RULES.spawnNone),
+    spawnTier0: Number(r['spawnTier0'] ?? DEFAULT_PROFESSION_RULES.spawnTier0),
+    spawnTierHigh: Number(
+      r['spawnTierHigh'] ?? DEFAULT_PROFESSION_RULES.spawnTierHigh,
+    ),
+    jobDiscoveryChance: Number(r['jobDiscoveryChance'] ?? 0),
+    gradeUpChancePerTier: Number(
+      r['gradeUpChancePerTier'] ??
+        r['gradeUpChance'] ??
+        DEFAULT_PROFESSION_RULES.gradeUpChancePerTier,
+    ),
+    tierUpChancePerTier: Number(
+      r['tierUpChancePerTier'] ??
+        DEFAULT_PROFESSION_RULES.tierUpChancePerTier,
+    ),
+    gradeUpChance: Number(
+      r['gradeUpChancePerTier'] ??
+        r['gradeUpChance'] ??
+        DEFAULT_PROFESSION_RULES.gradeUpChance,
     ),
     promoteChance: Number(
-      r['promoteChance'] ?? DEFAULT_PROFESSION_RULES.promoteChance,
+      r['promoteChance'] ??
+        r['gradeUpChancePerTier'] ??
+        r['gradeUpChance'] ??
+        DEFAULT_PROFESSION_RULES.promoteChance,
     ),
     tierBaseChance: Number(
       r['tierBaseChance'] ?? DEFAULT_PROFESSION_RULES.tierBaseChance,
@@ -876,6 +1229,12 @@ function normalizeProfessionRules(raw: unknown): ProfessionRules {
     tierPityCount: Number(
       r['tierPityCount'] ?? DEFAULT_PROFESSION_RULES.tierPityCount,
     ),
+    tierPityCounts: Array.isArray(r['tierPityCounts'])
+      ? (r['tierPityCounts'] as unknown[]).map((n) => Number(n))
+      : DEFAULT_PROFESSION_RULES.tierPityCounts,
+    gradePityCounts: Array.isArray(r['gradePityCounts'])
+      ? (r['gradePityCounts'] as unknown[]).map((n) => Number(n))
+      : DEFAULT_PROFESSION_RULES.gradePityCounts,
     maxTier: Number(r['maxTier'] ?? DEFAULT_PROFESSION_RULES.maxTier),
     protagonistMaxGrade: Number(
       r['protagonistMaxGrade'] ?? DEFAULT_PROFESSION_RULES.protagonistMaxGrade,
@@ -911,17 +1270,15 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
       sawmills: Number((raw.facilities as Facilities | undefined)?.sawmills ?? 0),
       greenhouses: Number((raw.facilities as Facilities | undefined)?.greenhouses ?? 0),
       tcm_clinics: Number(
-        (raw.facilities as Facilities & { tcm_clinics?: number } | undefined)
-          ?.tcm_clinics ?? 0,
+        (raw.facilities as Facilities | undefined)?.tcm_clinics ?? 0,
+      ),
+      game_rooms: Number(
+        (raw.facilities as Facilities | undefined)?.game_rooms ?? 0,
       ),
     },
+    campUpgrades: normalizeCampUpgrades(raw['campUpgrades']),
     mineShafts: raw.mineShafts ?? [],
     exploration: raw.exploration ?? { rivers_unlocked: 0, mines_unlocked: 0 },
-    lifeSkills: raw.lifeSkills ?? {
-      medicalUpgrade: 0,
-      medicalMax: 0,
-      medicalEffective: 0,
-    },
     passiveRates: normalizePassiveRates(
       raw.passiveRates as Record<string, unknown> | undefined,
     ),
@@ -932,8 +1289,13 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
     dailyHerbDelta: floorAmt(Number(raw['dailyHerbDelta'] ?? 0)),
     facilityCosts: normalizeFacilityCosts(raw['facilityCosts']),
     facilityBuildable: normalizeFacilityBuildable(raw['facilityBuildable']),
+    shopCosts: normalizeShopCosts(raw['shopCosts']),
     weather: (raw['weather'] as WeatherKind | undefined) ?? 'fog',
     professionRules: normalizeProfessionRules(raw['professionRules']),
-    maxSurvivors: Number(raw['maxSurvivors'] ?? 16),
+    maxSurvivors: Number(raw['maxSurvivors'] ?? 36),
+    statCap: Number(raw['statCap'] ?? DEFAULT_STAT_CAP),
+    statCapsByTier: Array.isArray(raw['statCapsByTier'])
+      ? (raw['statCapsByTier'] as number[]).map((n) => Math.floor(Number(n)))
+      : [...DEFAULT_STAT_CAPS_BY_TIER],
   };
 }

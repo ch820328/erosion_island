@@ -34,7 +34,7 @@
             @for (key of statKeys; track key) {
               <li>
                 <span>{{ statName(key) }}</span>
-                <span>{{ a.stats[key] }} / {{ a.max_stats[key] }}</span>
+                <span>{{ a.stats[key] }} / {{ statCap(a) }}</span>
               </li>
             }
           </ul>
@@ -44,8 +44,8 @@
           <h3>職業進度</h3>
           @if (a.is_protagonist) {
             @if (
-              (a.job.grade ?? 0) >= (rules().protagonistMaxGrade ?? 4) &&
-              (a.job.tier ?? 0) >= rules().maxTier
+              (a.job.grade ?? 0) >= rules().protagonistMaxGrade &&
+              a.job.tier >= rules().maxTier
             ) {
               <dl class="prog">
                 <dt>目前</dt>
@@ -60,14 +60,20 @@
                 <dt>升等品階</dt>
                 <dd>五階段：主角 → 英雄 → 傳奇 → 守島者 → 救世主</dd>
                 <dt>已解鎖工作</dt>
-                <dd>{{ a.work_actions?.length ?? 0 }} 項（探索／休整另計）</dd>
-                <dt>升階／升等機率</dt>
-                <dd>{{ formatPct(tierChance(a)) }}（任何工作）</dd>
+                <dd>6 項手動工作 + 工事區「修理」；採集隨品級→狩獵→牧場</dd>
+                <dt>升階機率</dt>
+                <dd>{{ formatPct(tierUpChance(a)) }}（任何工作；0 階 0%，10 階 1%）</dd>
+                <dt>升等機率</dt>
+                <dd>{{ formatPct(gradeUpChance(a)) }}（任何工作；0 階 0%，10 階 0.1%）</dd>
                 <dt>下一目標</dt>
                 <dd>
-                  @if ((a.job.tier ?? 0) < rules().maxTier) {
-                    {{ nextTierLabel(a.job.tier ?? 0, a.job.grade) }}
-                  } @else {
+                  @if (a.job.tier < rules().maxTier) {
+                    {{ nextTierLabel(a.job.tier, a.job.grade, rules().maxTier) }}
+                  }
+                  @if ((a.job.grade ?? 0) < rules().protagonistMaxGrade) {
+                    @if (a.job.tier < rules().maxTier) {
+                      ／
+                    }
                     {{ protagonistNextGrade(a.job.grade ?? 0) }}
                   }
                 </dd>
@@ -77,36 +83,45 @@
             <dl class="prog">
               <dt>目前</dt>
               <dd>無職業</dd>
-              <dt>悟職業</dt>
+              <dt>可做</dt>
+              <dd>自動探索；野外遭遇與工作相同</dd>
+              <dt>野外遭遇</dt>
               <dd>
-                探索時
-                {{ formatPct(rules().jobDiscoveryChance) }}
-                機率獲得七基本職之一
+                探索／工作每次 SP 同機率觸發。遇人時：
+                {{ formatPct(rules().spawnNone) }} 無職業、
+                {{ formatPct(rules().spawnTier0) }} 0 階、
+                {{ formatPct(rules().spawnTierHigh) }} 1～2 階（名額滿時改為自己悟職）
               </dd>
             </dl>
-          } @else if (
-            a.job.tier >= rules().maxTier && (a.job.grade ?? 0) >= 2
-          ) {
+          } @else if ((a.job.grade ?? 0) >= 2 && a.job.tier >= rules().maxTier) {
             <dl class="prog">
               <dt>目前</dt>
               <dd>{{ jobDisplay(a.job, false, a.job_display) }}</dd>
               <dt>升階</dt>
-              <dd>已達傳奇頂點</dd>
+              <dd>已達傳奇且滿階</dd>
             </dl>
           } @else {
             <dl class="prog">
               <dt>目前</dt>
               <dd>{{ jobDisplay(a.job, false, a.job_display) }}</dd>
-              <dt>已解鎖工作</dt>
-              <dd>{{ a.work_actions?.length ?? 0 }} 項（探索／休整另計）</dd>
-              <dt>升階／升等機率</dt>
-              <dd>{{ formatPct(tierChance(a)) }}（對口工作）</dd>
+              <dt>對口工作</dt>
+              <dd>1 項（依職業線）；探索全員可用，無職業者自動只做探索</dd>
+              <dt>升階機率</dt>
+              <dd>
+                {{ formatPct(tierUpChance(a)) }}（對口工作；0 階 0%，10 階 1%）
+              </dd>
+              <dt>升等機率</dt>
+              <dd>{{ formatPct(gradeUpChance(a)) }}（對口工作；0 階 0%，10 階 0.1%）</dd>
               <dt>下一目標</dt>
               <dd>
                 @if (a.job.tier < rules().maxTier) {
-                  {{ nextTierLabel(a.job.tier, a.job.grade) }}
-                } @else {
-                  職業升等（進階／傳奇分支）
+                  {{ nextTierLabel(a.job.tier, a.job.grade, rules().maxTier) }}
+                }
+                @if ((a.job.grade ?? 0) < 2) {
+                  @if (a.job.tier < rules().maxTier) {
+                    ／
+                  }
+                  升等（進階→傳奇）
                 }
               </dd>
             </dl>

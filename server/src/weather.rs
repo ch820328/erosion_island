@@ -91,21 +91,19 @@ impl Weather {
         match self {
             Weather::Hot => match action {
                 PlayerAction::Gather
-                | PlayerAction::Hunt
                 | PlayerAction::ChopWood
                 | PlayerAction::Mine
                 | PlayerAction::Explore
-                | PlayerAction::CarryWater
-                | PlayerAction::DrawWater => cfg.hot_work_eff,
+                | PlayerAction::DrawWater
+                | PlayerAction::Herbalism => cfg.hot_work_eff,
                 _ => 1.0,
             },
             Weather::Humid => cfg.humid_work_eff,
             Weather::Cold => match action {
                 PlayerAction::Gather
-                | PlayerAction::Hunt
                 | PlayerAction::Explore
-                | PlayerAction::CarryWater
-                | PlayerAction::DrawWater => cfg.cold_work_eff,
+                | PlayerAction::DrawWater
+                | PlayerAction::Herbalism => cfg.cold_work_eff,
                 _ => 1.0,
             },
             Weather::Dry => match action {
@@ -113,26 +111,21 @@ impl Weather {
                 _ => 1.0,
             },
             Weather::Fog => match action {
-                PlayerAction::Intel => cfg.fog_intel_eff,
-                PlayerAction::Explore | PlayerAction::Gather | PlayerAction::Hunt => {
+                PlayerAction::Explore | PlayerAction::Gather => {
                     cfg.fog_work_eff
                 }
                 _ => 1.0,
             },
             Weather::Earthquake => match action {
-                PlayerAction::Build | PlayerAction::Repair | PlayerAction::Mine => {
-                    cfg.earthquake_heavy_eff
-                }
+                PlayerAction::Build | PlayerAction::Mine => cfg.earthquake_heavy_eff,
                 _ => cfg.earthquake_work_eff,
             },
             Weather::Sandstorm => match action {
-                PlayerAction::Rest | PlayerAction::Intel => 1.0,
                 PlayerAction::Explore
                 | PlayerAction::Gather
-                | PlayerAction::Hunt
                 | PlayerAction::ChopWood
-                | PlayerAction::CarryWater
-                | PlayerAction::DrawWater => cfg.sandstorm_outdoor_eff,
+                | PlayerAction::DrawWater
+                | PlayerAction::Herbalism => cfg.sandstorm_outdoor_eff,
                 _ => cfg.sandstorm_work_eff,
             },
         }

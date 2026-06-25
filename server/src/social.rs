@@ -1,5 +1,5 @@
 //! 關係矩陣（relationship_matrix）：好感度 / 信任度演算法。
-//! 數值範圍 -100（深仇）~ +100（生死之交）。特殊主體 "player" 代表玩家。
+//! 數值範圍 -100（深仇）~ +100（生死之交）。指揮者以 `is_commander` 辨識（含舊存檔 `player`）。
 
 use std::collections::HashMap;
 
@@ -67,7 +67,12 @@ impl RelationshipMatrix {
     }
 
     /// 產生某人對他人觀感的文字摘要，供人格 prompt 使用。
-    pub fn summary_for(&self, id: &str, name_of: impl Fn(&str) -> String) -> String {
+    pub fn summary_for(
+        &self,
+        id: &str,
+        name_of: impl Fn(&str) -> String,
+        is_commander: impl Fn(&str) -> bool,
+    ) -> String {
         let Some(row) = self.matrix.get(id) else {
             return "對眾人尚無明顯情感。".to_string();
         };
@@ -79,7 +84,7 @@ impl RelationshipMatrix {
             if *score == 0.0 {
                 continue;
             }
-            let who = if to == PLAYER_ID {
+            let who = if is_commander(to) {
                 "指揮者".to_string()
             } else {
                 name_of(to)
@@ -127,7 +132,7 @@ mod tests {
     fn summary_marks_player() {
         let mut rel = RelationshipMatrix::new();
         rel.apply_event("a3", PLAYER_ID, SocialEvent::SacrificedForMe); // +45
-        let text = rel.summary_for("a3", |_| "某人".to_string());
+        let text = rel.summary_for("a3", |_| "某人".to_string(), |id| id == PLAYER_ID);
         assert!(text.contains("指揮者(+45)"));
     }
 }

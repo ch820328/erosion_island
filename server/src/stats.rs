@@ -54,6 +54,19 @@ impl Stats {
             StatAxis::Luk => self.luk = v,
         }
     }
+
+    pub fn clamp_to_cap(&mut self, cap: u8) {
+        self.str = self.str.min(cap);
+        self.agi = self.agi.min(cap);
+        self.wis = self.wis.min(cap);
+        self.sta = self.sta.min(cap);
+        self.luk = self.luk.min(cap);
+    }
+}
+
+pub fn clamp_stats_pair(stats: &mut Stats, max_stats: &mut Stats, cap: u8) {
+    stats.clamp_to_cap(cap);
+    max_stats.clamp_to_cap(cap);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

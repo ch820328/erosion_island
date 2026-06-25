@@ -13,7 +13,7 @@
 //! - **區間數量**（1～5 等）：`biased_float` / `biased_int`，luk 越高越靠近 max
 //!
 //! **不套用幸運**：徵召「遇到人」機率、NPC 五維隨機、每日 SP 恢復、
-//! 自行升階（固定機率 + 保底次數）、悟職業（固定 1%）。
+//! 自行升階／升等（per-tier 機率）、野外遭遇（徵人／悟職）。
 //! **僅 NPC 天生職業階級** 參考探索者幸運（見 `profession::roll_recruit_job`）。
 
 #[derive(Clone, Debug)]

@@ -23,7 +23,8 @@ pub enum Narrator {
 
 impl Narrator {
     pub fn from_env() -> Self {
-        Narrator::Ollama(OllamaNarrator::new(LlmEnv::from_env()))
+        // 主遊戲伺服器暫不使用 LLM；`narrate` CLI 可改為 Mock 或 Ollama。
+        Narrator::Mock
     }
 
     pub async fn morning_briefing(&self, ctx: &NarrativeContext) -> String {

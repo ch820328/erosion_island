@@ -2,14 +2,16 @@ import { Component, inject } from '@angular/core';
 import {
   ACTION_LABEL,
   Agent,
+  agentStatCap,
   formatPercent,
   GENDER_LABEL,
+  gradeUpDisplayChance,
   jobDisplay,
   protagonistNextTitle,
   MENTAL_LABEL,
   nextTierLabel,
   STAT_LABEL,
-  tierChanceAt,
+  tierUpDisplayChance,
 } from '../models';
 import { GameService } from '../game.service';
 
@@ -47,7 +49,7 @@ export class AgentDetailModalComponent {
   }
 
   protagonistNextGrade(grade: number): string {
-    const next = protagonistNextTitle(grade, this.rules().protagonistMaxGrade ?? 4);
+    const next = protagonistNextTitle(grade, this.rules().protagonistMaxGrade);
     return next ? `升格為${next}` : '—';
   }
 
@@ -59,8 +61,12 @@ export class AgentDetailModalComponent {
     return MENTAL_LABEL[a.mental_state] ?? a.mental_state;
   }
 
-  tierChance(_a: Agent): number {
-    return tierChanceAt(0, this.rules());
+  tierUpChance(a: Agent): number {
+    return tierUpDisplayChance(a.job.tier, this.rules());
+  }
+
+  gradeUpChance(a: Agent): number {
+    return gradeUpDisplayChance(a.job.tier, this.rules());
   }
 
   statName(key: (typeof this.statKeys)[number]): string {
@@ -85,38 +91,35 @@ export class AgentDetailModalComponent {
       .join(' ');
   }
 
-  statPolygon(): string {
-    const a = this.agent();
-    if (!a) return '';
-    const keys = this.statKeys;
-    return keys
-      .map((key, i) => {
-        const r = (a.stats[key] / 20) * this.maxR;
-        return this.polar(r, this.angles[i]).join(',');
-      })
-      .join(' ');
+  statCap(a: Agent): number {
+    return agentStatCap(a, this.game.statCapsByTier());
   }
 
   capPolygon(): string {
+    return this.angles
+      .map((deg) => this.polar(this.maxR, deg).join(','))
+      .join(' ');
+  }
+
+  statPolygon(): string {
     const a = this.agent();
     if (!a) return '';
+    const cap = agentStatCap(a, this.game.statCapsByTier());
     const keys = this.statKeys;
     return keys
       .map((key, i) => {
-        const r = (a.max_stats[key] / 20) * this.maxR;
+        const r = (a.stats[key] / cap) * this.maxR;
         return this.polar(r, this.angles[i]).join(',');
       })
       .join(' ');
   }
 
   radarPoints(a: Agent): (RadarPoint & { labelX: number; labelY: number })[] {
+    const cap = agentStatCap(a, this.game.statCapsByTier());
     const keys = this.statKeys;
     return keys.map((key, i) => {
-      const [x, y] = this.polar((a.stats[key] / 20) * this.maxR, this.angles[i]);
-      const [capX, capY] = this.polar(
-        (a.max_stats[key] / 20) * this.maxR,
-        this.angles[i],
-      );
+      const [x, y] = this.polar((a.stats[key] / cap) * this.maxR, this.angles[i]);
+      const [capX, capY] = this.polar(this.maxR, this.angles[i]);
       const [labelX, labelY] = this.polar(this.maxR + 22, this.angles[i]);
       return {
         key,

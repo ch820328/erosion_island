@@ -9,11 +9,17 @@ use crate::weather::Weather;
 use crate::memory::MemoryLog;
 use crate::rng::Rng;
 use crate::stats::Stats;
+use uuid::Uuid;
 
-pub use crate::profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot, skill_count_for_tier};
+pub use crate::profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot};
 
-/// 玩家主角的 agent id（與 social::PLAYER_ID 相同）。
+/// 舊存檔主角 id；新局改用 UUID v7，以 `is_protagonist` 辨識。
 pub const PROTAGONIST_ID: &str = "player";
+
+/// 新 agent 的唯一 id（UUID v7，時間序可排序）。
+pub fn new_agent_id() -> String {
+    Uuid::now_v7().to_string()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -102,23 +108,30 @@ impl MentalState {
             MentalState::Broken
         }
     }
+
+    /// 比「安定」低幾級（每級每日 SP 恢復 −2）。
+    pub fn sp_regen_penalty_steps(&self) -> u8 {
+        match self {
+            MentalState::Stable => 0,
+            MentalState::Strained => 1,
+            MentalState::Shaken => 2,
+            MentalState::Paranoid => 3,
+            MentalState::Broken => 4,
+        }
+    }
 }
 
 /// 玩家指派夥伴執行的當日行動。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerAction {
     Gather,
-    Hunt,
     ChopWood,
     Build,
-    Rest,
     Explore,
     Mine,
-    CarryWater,
     DrawWater,
-    Intel,
-    Repair,
+    Herbalism,
 }
 
 impl PlayerAction {
@@ -126,60 +139,46 @@ impl PlayerAction {
         self.label_for_grade(ProfessionGrade::Basic)
     }
 
-    /// 依職業品級顯示工作名稱（一般／進階／傳奇）。
+    /// 依職業品級顯示工作名稱（等級 1／2／3）。
     pub fn label_for_grade(&self, grade: ProfessionGrade) -> &'static str {
         match (self, grade) {
             (PlayerAction::Gather, ProfessionGrade::Basic) => "採集",
-            (PlayerAction::Gather, ProfessionGrade::Advanced) => "豐收採集",
-            (PlayerAction::Gather, ProfessionGrade::Legend) => "大豐收",
-            (PlayerAction::Hunt, ProfessionGrade::Basic) => "狩獵",
-            (PlayerAction::Hunt, ProfessionGrade::Advanced) => "精獵",
-            (PlayerAction::Hunt, ProfessionGrade::Legend) => "神獵",
+            (PlayerAction::Gather, ProfessionGrade::Advanced) => "狩獵",
+            (PlayerAction::Gather, ProfessionGrade::Legend) => "牧場",
             (PlayerAction::ChopWood, ProfessionGrade::Basic) => "伐木",
-            (PlayerAction::ChopWood, ProfessionGrade::Advanced) => "快伐",
-            (PlayerAction::ChopWood, ProfessionGrade::Legend) => "巨木斬",
-            (PlayerAction::Build, ProfessionGrade::Basic) => "建造",
-            (PlayerAction::Build, ProfessionGrade::Advanced) => "築造",
-            (PlayerAction::Build, ProfessionGrade::Legend) => "大營造",
-            (PlayerAction::Rest, _,) => "休整",
+            (PlayerAction::ChopWood, ProfessionGrade::Advanced) => "鋸木",
+            (PlayerAction::ChopWood, ProfessionGrade::Legend) => "木場",
+            (PlayerAction::Herbalism, ProfessionGrade::Basic) => "採藥",
+            (PlayerAction::Herbalism, ProfessionGrade::Advanced) => "藥圃",
+            (PlayerAction::Herbalism, ProfessionGrade::Legend) => "藥園",
+            (PlayerAction::Mine, ProfessionGrade::Basic) => "挖礦",
+            (PlayerAction::Mine, ProfessionGrade::Advanced) => "礦車",
+            (PlayerAction::Mine, ProfessionGrade::Legend) => "礦場",
+            (PlayerAction::DrawWater, ProfessionGrade::Basic) => "引水",
+            (PlayerAction::DrawWater, ProfessionGrade::Advanced) => "引渠",
+            (PlayerAction::DrawWater, ProfessionGrade::Legend) => "引源",
+            (PlayerAction::Build, ProfessionGrade::Basic) => "修繕",
+            (PlayerAction::Build, ProfessionGrade::Advanced) => "建造",
+            (PlayerAction::Build, ProfessionGrade::Legend) => "營建",
             (PlayerAction::Explore, ProfessionGrade::Basic) => "探索",
             (PlayerAction::Explore, ProfessionGrade::Advanced) => "深入探索",
             (PlayerAction::Explore, ProfessionGrade::Legend) => "秘境踏查",
-            (PlayerAction::Mine, ProfessionGrade::Basic) => "挖礦",
-            (PlayerAction::Mine, ProfessionGrade::Advanced) => "深掘",
-            (PlayerAction::Mine, ProfessionGrade::Legend) => "開脈採石",
-            (PlayerAction::CarryWater, ProfessionGrade::Basic) => "採水",
-            (PlayerAction::CarryWater, ProfessionGrade::Advanced) => "迅捷採水",
-            (PlayerAction::CarryWater, ProfessionGrade::Legend) => "涌泉搬運",
-            (PlayerAction::DrawWater, ProfessionGrade::Basic) => "引水",
-            (PlayerAction::DrawWater, ProfessionGrade::Advanced) => "引泉",
-            (PlayerAction::DrawWater, ProfessionGrade::Legend) => "天渠引水",
-            (PlayerAction::Intel, ProfessionGrade::Basic) => "情報",
-            (PlayerAction::Intel, ProfessionGrade::Advanced) => "研判",
-            (PlayerAction::Intel, ProfessionGrade::Legend) => "天機參詳",
-            (PlayerAction::Repair, ProfessionGrade::Basic) => "修繕",
-            (PlayerAction::Repair, ProfessionGrade::Advanced) => "加固",
-            (PlayerAction::Repair, ProfessionGrade::Legend) => "鐵壁修復",
         }
     }
 
     pub fn costs_sp(&self) -> bool {
-        !matches!(self, PlayerAction::Rest)
+        true
     }
 
     pub fn api_key(self) -> &'static str {
         match self {
             PlayerAction::Gather => "gather",
-            PlayerAction::Hunt => "hunt",
             PlayerAction::ChopWood => "chop_wood",
             PlayerAction::Build => "build",
-            PlayerAction::Rest => "rest",
             PlayerAction::Explore => "explore",
             PlayerAction::Mine => "mine",
-            PlayerAction::CarryWater => "carry_water",
             PlayerAction::DrawWater => "draw_water",
-            PlayerAction::Intel => "intel",
-            PlayerAction::Repair => "repair",
+            PlayerAction::Herbalism => "herbalism",
         }
     }
 }
@@ -231,7 +230,7 @@ impl Agent {
         let max_hp = rng.float(cc.hp_min, cc.hp_max);
         let sp_max = rng.int(cc.sp_min as i64, cc.sp_max as i64) as u8;
         let mut stats = Stats::roll(cc, rng);
-        apply_gender_bonus(&mut stats, gender, cc);
+        apply_gender_bonus(&mut stats, gender, 0, cc);
         let job = ProfessionSlot::none();
         Self {
             id: id.into(),
@@ -273,9 +272,10 @@ impl Agent {
             luk: s,
         };
         let max_hp = Self::rng_float(cc.hp_min, cc.hp_max, 42);
-        let sp_max = cc.sp_max;
+        let mut rng = crate::rng::Rng::new(43);
+        let sp_max = rng.int(cc.sp_min as i64, cc.sp_max as i64) as u8;
         Self {
-            id: PROTAGONIST_ID.to_string(),
+            id: new_agent_id(),
             name: "我".to_string(),
             gender: Gender::Male,
             job: ProfessionSlot::none(),
@@ -318,6 +318,7 @@ impl Agent {
     ) -> Self {
         let mut a = Self::random(id, name, gender, config, rng);
         a.job = ProfessionSlot::with_job(kind, tier);
+        a.clamp_stats_to_cap(config);
         let label = kind.label();
         a.persona_seed = format!("一名{}，沉默而堅韌。", label);
         a
@@ -333,39 +334,97 @@ impl Agent {
             MentalState::Stable => config.character.efficiency_stable,
             MentalState::Strained => config.character.efficiency_strained,
             MentalState::Shaken => config.character.efficiency_shaken,
-            MentalState::Shaken => config.character.efficiency_shaken,
             MentalState::Paranoid => config.character.efficiency_paranoid,
             MentalState::Broken => 0.0,
         }
     }
 
     pub fn can_work(&self) -> bool {
-        self.alive && !matches!(self.mental_state, MentalState::Broken)
+        self.alive
+            && self.hp > 0.0
+            && !matches!(
+                self.mental_state,
+                MentalState::Broken | MentalState::Paranoid
+            )
     }
 
-    pub fn regen_sp(&mut self, config: &GameConfig, rng: &mut crate::rng::Rng) {
-        let base = config.character.sp_daily_regen;
-        let sta_cap = (self.stats.sta / 5) as i64;
-        let bonus = if sta_cap > 0 {
-            rng.int(0, sta_cap) as u8
-        } else {
-            0
-        };
-        let add = base.saturating_add(bonus);
-        self.sp = self.sp.saturating_add(add).min(self.sp_max);
+    /// 依職業階取得五維能力上限。
+    pub fn stat_cap(&self, config: &GameConfig) -> u8 {
+        config.character.stat_cap_for_tier(self.job.tier)
+    }
+
+    /// 將現值與上限壓至當前階級 cap。
+    pub fn clamp_stats_to_cap(&mut self, config: &GameConfig) {
+        let cap = self.stat_cap(config);
+        crate::stats::clamp_stats_pair(&mut self.stats, &mut self.max_stats, cap);
+    }
+
+    /// 扣除 HP；若 ≤0 則陣亡。回傳是否於此次死亡。
+    pub fn apply_hp_loss(&mut self, amount: f64) -> bool {
+        if !self.alive || amount <= 0.0 {
+            return false;
+        }
+        self.hp -= amount;
+        if self.hp <= 0.0 {
+            self.hp = 0.0;
+            self.alive = false;
+            return true;
+        }
+        false
+    }
+
+    /// 升階獎勵：HP 上限與當前 +10，SP 上限與當前 +3。
+    pub fn apply_tier_promotion_boost(&mut self) {
+        self.max_hp += 10.0;
+        self.hp = (self.hp + 10.0).min(self.max_hp);
+        self.sp_max = self.sp_max.saturating_add(3);
+        self.sp = self.sp.saturating_add(3).min(self.sp_max);
+    }
+
+    /// 職業升等獎勵：HP 上限與當前 +20，SP 上限與當前 +5。
+    pub fn apply_grade_promotion_boost(&mut self) {
+        self.max_hp += 20.0;
+        self.hp = (self.hp + 20.0).min(self.max_hp);
+        self.sp_max = self.sp_max.saturating_add(5);
+        self.sp = self.sp.saturating_add(5).min(self.sp_max);
+    }
+
+    pub fn daily_sp_recovery(&self, config: &GameConfig) -> u8 {
+        let loss = self
+            .mental_state
+            .sp_regen_penalty_steps()
+            .saturating_mul(config.character.sp_mental_regen_penalty);
+        self.sp_max.saturating_sub(loss)
+    }
+
+    pub fn regen_sp(&mut self, config: &GameConfig, _rng: &mut crate::rng::Rng) {
+        self.sp = self.daily_sp_recovery(config);
         self.worked_today = false;
         self.rested_today = false;
         self.heals_used_today = 0;
     }
 
     pub fn sync_mental_state(&mut self, config: &GameConfig) {
+        let prev = self.mental_state;
         self.mental_state = MentalState::from_mental(self.mental, &config.character);
+        if prev != MentalState::Paranoid && self.mental_state == MentalState::Paranoid {
+            self.apply_paranoid_rest(config);
+        }
+    }
+
+    /// 偏執發作：強制休息一回合，精神 +20。
+    pub fn apply_paranoid_rest(&mut self, config: &GameConfig) {
+        self.mental = (self.mental + 20.0).min(100.0);
+        self.mental_state = MentalState::from_mental(self.mental, &config.character);
+        self.rested_today = true;
+        self.worked_today = false;
+        let _ = config;
     }
 
     /// 休整效果（不含 rested_today 標記）。
     pub fn apply_rest(&mut self, config: &GameConfig) {
         let cc = &config.character;
-        let sta_f = self.stats.sta as f64 / 20.0;
+        let sta_f = self.stats.sta as f64 / self.stat_cap(config) as f64;
         let hp = cc.rest_hp_min + (cc.rest_hp_max - cc.rest_hp_min) * sta_f;
         let mental_gain = cc.rest_mental_min + (cc.rest_mental_max - cc.rest_mental_min) * sta_f;
         self.hp = (self.hp + hp).min(self.max_hp);
@@ -408,13 +467,23 @@ impl Agent {
     }
 
     pub fn is_doctor(&self) -> bool {
-        self.is_protagonist || self.job.is_medical_healer()
+        self.job.is_doctor()
     }
 
-    /// 是否可執行該工作（崩潰僅休整；主角全工作；其餘依職業解鎖，探索／休整常駐）。
+    pub fn is_clergy(&self) -> bool {
+        self.job.is_clergy()
+    }
+
+    /// 是否可執行該工作（偏執／崩潰不可；其餘依職業單一對口工作＋探索）。
     pub fn can_do_action(&self, action: PlayerAction) -> bool {
-        if matches!(self.mental_state, MentalState::Broken) {
-            return action == PlayerAction::Rest;
+        if matches!(
+            self.mental_state,
+            MentalState::Broken | MentalState::Paranoid
+        ) {
+            return false;
+        }
+        if action == PlayerAction::Explore {
+            return true;
         }
         if self.is_protagonist {
             return self.protagonist_can_do_action(action);
@@ -423,11 +492,8 @@ impl Agent {
     }
 
     fn protagonist_can_do_action(&self, action: PlayerAction) -> bool {
-        if matches!(action, PlayerAction::Rest | PlayerAction::Explore) {
+        if action == PlayerAction::Explore {
             return true;
-        }
-        if action == PlayerAction::Intel && matches!(self.mental_state, MentalState::Paranoid) {
-            return false;
         }
         crate::profession::protagonist_work_actions().contains(&action)
     }
@@ -479,20 +545,30 @@ pub fn agent_client_value(agent: &Agent) -> serde_json::Value {
             serde_json::Value::String(agent.action_label(action).to_string()),
         );
     }
+    labels.insert(
+        PlayerAction::Explore.api_key().into(),
+        serde_json::Value::String(agent.action_label(PlayerAction::Explore).to_string()),
+    );
     obj.insert("action_labels".into(), serde_json::Value::Object(labels));
     obj.insert(
         "job_display".into(),
         serde_json::Value::String(agent.job_label()),
     );
+    if let Some(cp) = agent.job.counterpart_action() {
+        obj.insert(
+            "counterpart_action".into(),
+            serde_json::Value::String(cp.api_key().into()),
+        );
+    }
     v
 }
 
-fn apply_gender_bonus(stats: &mut Stats, gender: Gender, cc: &CharacterConfig) {
+fn apply_gender_bonus(stats: &mut Stats, gender: Gender, tier: u8, cc: &CharacterConfig) {
     let bonus = cc.gender_stat_bonus;
     if bonus == 0 {
         return;
     }
-    let cap = cc.stat_cap;
+    let cap = cc.stat_cap_for_tier(tier);
     match gender {
         Gender::Male => stats.str = stats.str.saturating_add(bonus).min(cap),
         Gender::Female => stats.agi = stats.agi.saturating_add(bonus).min(cap),
@@ -518,10 +594,18 @@ impl DisasterPlan {
 pub struct Fortification {
     pub current: f64,
     pub max: f64,
+    /// 已升級次數（0 = 僅初始上限）
+    #[serde(default)]
+    pub level: u32,
 }
 
 impl Fortification {
-    /// 增加工事值；若超過容量則同步擴充上限。
+    /// 增加工事值（不超過上限；不自動擴充 max）。
+    pub fn repair(&mut self, gain: f64) {
+        self.current = (self.current + gain).min(self.max);
+    }
+
+    /// @deprecated 舊修繕仍可能擴充上限；新邏輯請用 `repair`。
     pub fn add(&mut self, gain: f64) {
         self.current += gain;
         if self.current > self.max {
@@ -555,16 +639,17 @@ impl Resources {
             fortification: Fortification {
                 current: 0.0,
                 max: e.fort_start_max,
+                level: 0,
             },
         }
     }
 
-    /// 存量一律向下取整，避免 UI 與建造判斷出現小數誤差。
+    /// 存量向下取整，且不低於 0。
     pub fn floor_stock(&mut self) {
-        self.food = self.food.floor();
-        self.water = self.water.floor();
-        self.wood = self.wood.floor();
-        self.stone = self.stone.floor();
+        self.food = self.food.floor().max(0.0);
+        self.water = self.water.floor().max(0.0);
+        self.wood = self.wood.floor().max(0.0);
+        self.stone = self.stone.floor().max(0.0);
         self.fortification.floor_values();
     }
 }
@@ -587,7 +672,7 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn floor_stock(&mut self) {
-        self.herbs = self.herbs.floor();
+        self.herbs = self.herbs.floor().max(0.0);
     }
 }
 
@@ -599,6 +684,28 @@ pub struct Facilities {
     pub greenhouses: u32,
     #[serde(default)]
     pub tcm_clinics: u32,
+    #[serde(default)]
+    pub game_rooms: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CampUpgrades {
+    #[serde(default)]
+    pub meditation_orbs: u32,
+    #[serde(default)]
+    pub recovery_orbs: u32,
+    #[serde(default)]
+    pub stability_orbs: u32,
+    #[serde(default)]
+    pub str_crystals: u32,
+    #[serde(default)]
+    pub agi_crystals: u32,
+    #[serde(default)]
+    pub wis_crystals: u32,
+    #[serde(default)]
+    pub sta_crystals: u32,
+    #[serde(default)]
+    pub luk_crystals: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -649,12 +756,6 @@ pub struct ExplorationState {
     pub mines_unlocked: u32,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct LifeSkills {
-    /// 玩家投資的治療生活技能等級（上限 = 存活醫師數）
-    pub medical_upgrade: u32,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GameState {
     pub current_day: i64,
@@ -666,7 +767,8 @@ pub struct GameState {
     pub facilities: Facilities,
     pub mine_shafts: Vec<MineShaft>,
     pub exploration: ExplorationState,
-    pub life_skills: LifeSkills,
+    #[serde(default)]
+    pub camp_upgrades: CampUpgrades,
     #[serde(default)]
     pub passive_rates: PassiveRates,
     #[serde(default)]
@@ -692,7 +794,7 @@ impl GameState {
             facilities: Facilities::default(),
             mine_shafts: Vec::new(),
             exploration: ExplorationState::default(),
-            life_skills: LifeSkills::default(),
+            camp_upgrades: CampUpgrades::default(),
             passive_rates: PassiveRates::default(),
             weather: Weather::random(&mut Rng::new(7)),
             used_names,
@@ -705,6 +807,15 @@ impl GameState {
 
     pub fn register_name(&mut self, name: String) {
         self.used_names.insert(name);
+    }
+
+    /// 是否為指揮者（主角）；含舊存檔 `player` id。
+    pub fn is_commander_id(&self, id: &str) -> bool {
+        id == PROTAGONIST_ID
+            || self
+                .agents
+                .iter()
+                .any(|a| a.is_protagonist && a.id == id)
     }
 
     /// 資源／藥草存量向下取整。
@@ -754,13 +865,25 @@ impl GameState {
             .max()
     }
 
-    pub fn profession_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
-        match self.max_tier_among_line(line) {
-            Some(t) => {
-                1.0 + config.profession.tier_output_bonus_per_level * (t as f64 + 1.0)
-            }
+    /// 該職業線存活夥伴的最高階（僅 tier，用於設施被動加成）。
+    pub fn max_job_tier_among_line(&self, line: BaseLine) -> Option<u8> {
+        self.agents
+            .iter()
+            .filter(|a| a.alive && a.job.line == Some(line))
+            .map(|a| a.job.tier)
+            .max()
+    }
+
+    /// 設施被動產出乘數（農田↔農民、水庫↔水源…）。
+    pub fn profession_facility_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
+        match self.max_job_tier_among_line(line) {
+            Some(t) => 1.0 + config.profession.facility_bonus_pct(t) / 100.0,
             None => 1.0,
         }
+    }
+
+    pub fn profession_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
+        self.profession_facility_multiplier(config, line)
     }
 
     pub fn profession_bonus_label(&self, line: BaseLine) -> Option<String> {
@@ -769,9 +892,9 @@ impl GameState {
             if a.job.line != Some(line) {
                 continue;
             }
-            let score = a.job.tier.saturating_add(a.job.grade.saturating_mul(2));
-            if best.map(|(t, _)| score > t).unwrap_or(true) {
-                best = Some((score, &a.job));
+            let tier = a.job.tier;
+            if best.map(|(t, _)| tier > t).unwrap_or(true) {
+                best = Some((tier, &a.job));
             }
         }
         best.map(|(_, slot)| slot.display())
@@ -854,9 +977,7 @@ impl GameState {
     }
 
     pub fn medical_skill_effective(&self) -> u32 {
-        self.life_skills
-            .medical_upgrade
-            .min(self.medical_skill_max())
+        self.alive_doctors()
     }
 
     pub fn recompute_passive_rates(&mut self, config: &GameConfig) {

@@ -1,21 +1,19 @@
 <div
   class="card"
-  [class.dead]="!agent.alive"
-  [class.item-target]="isItemTarget"
-  [class.heal-target]="isHealTarget"
+  [class.dead]="isDead"
+  [class.item-target]="isItemTarget && !isDead"
+  [class.mental-worst]="isWorstMental && !isDead && gradeUpGlowTier == null"
+  [class.grade-up-glow]="gradeUpGlowTier != null && !isDead"
+  [style.--glow-tier]="gradeUpGlowTier ?? 0"
 >
-  @if (isHealTarget) {
-    <button type="button" class="pick-heal" (click)="pickForHeal()">
-      點此接受治療
-    </button>
-  } @else if (isItemTarget) {
+  @if (isItemTarget) {
     <button type="button" class="pick-item" (click)="pickForItem()">
       點此使用{{ pendingItemLabel }}
     </button>
   }
 
   <div class="head">
-    <div class="head-main">
+    <div class="head-left">
       @if (canExile) {
         <button
           type="button"
@@ -33,47 +31,40 @@
         <span class="mental" [class]="mentalClass">{{ mentalLabel }}</span>
         <span class="sep">·</span>
         <span>{{ genderLabel }}</span>
-        <span class="sep">·</span>
-        <span class="job">{{ jobLabel }}</span>
       </span>
     </div>
-    @if (showItemIcons) {
+    <div class="head-right">
       <div class="head-items">
-        @if (hasStabilityItem) {
-          <button
-            type="button"
-            class="item-icon stability"
-            [disabled]="!canUseStability"
-            title="使用安定藥"
-            (click)="onStabilityClick($event)"
-          >
-            🧘
-          </button>
-        }
-        @if (hasEnhancementItem) {
-          <button
-            type="button"
-            class="item-icon enhancement"
-            [disabled]="!canUseEnhancement"
-            title="使用增強藥水"
-            (click)="onEnhancementClick($event)"
-          >
-            ⚡
-          </button>
-        }
-        @if (hasRevivalItem) {
-          <button
-            type="button"
-            class="item-icon revival"
-            [disabled]="!canUseRevival"
-            title="使用復活道具"
-            (click)="onRevivalClick($event)"
-          >
-            ♻
-          </button>
-        }
+        <button
+          type="button"
+          class="item-icon stability"
+          [disabled]="!canUseStability"
+          title="使用安定藥"
+          (click)="onStabilityClick($event)"
+        >
+          🧘
+        </button>
+        <button
+          type="button"
+          class="item-icon enhancement"
+          [disabled]="!canUseEnhancement"
+          title="使用增強藥水"
+          (click)="onEnhancementClick($event)"
+        >
+          ⚡
+        </button>
+        <button
+          type="button"
+          class="item-icon revival"
+          [disabled]="!canUseRevival"
+          title="使用復活道具"
+          (click)="onRevivalClick($event)"
+        >
+          ♻
+        </button>
       </div>
-    }
+      <span class="job">{{ jobLabel }}</span>
+    </div>
   </div>
 
   <div class="meters">
@@ -82,16 +73,15 @@
         <span class="meter-label hp-label">HP</span>
         <span class="meter-val">
           <span>{{ floorAmt(agent.hp) }}/{{ floorAmt(agent.max_hp) }}</span>
-          @if (canUseHpPotion) {
-            <button
-              type="button"
-              class="potion hp"
-              title="使用 HP 藥水"
-              (click)="onHpPotionClick($event)"
-            >
-              +
-            </button>
-          }
+          <button
+            type="button"
+            class="potion hp"
+            [disabled]="!canUseHpPotion"
+            title="使用 HP 藥水"
+            (click)="onHpPotionClick($event)"
+          >
+            +
+          </button>
         </span>
       </div>
       <div class="bar"><div class="fill hp" [style.width.%]="hpPct"></div></div>
@@ -101,57 +91,33 @@
         <span class="meter-label sp-label">SP</span>
         <span class="meter-val">
           <span>{{ floorAmt(agent.sp) }}/{{ floorAmt(agent.sp_max) }}</span>
-          @if (canUseSpPotion) {
-            <button
-              type="button"
-              class="potion sp"
-              title="使用 SP 藥水"
-              (click)="onSpPotionClick($event)"
-            >
-              +
-            </button>
-          }
+          <button
+            type="button"
+            class="potion sp"
+            [disabled]="!canUseSpPotion"
+            title="使用 SP 藥水"
+            (click)="onSpPotionClick($event)"
+          >
+            +
+          </button>
         </span>
       </div>
       <div class="bar"><div class="fill sp" [style.width.%]="spPct"></div></div>
     </div>
   </div>
 
-  <div class="stats">
-    @for (key of statKeys; track key) {
-      <span class="stat" [title]="statFull(key)">
-        {{ statShort(key) }}{{ statVal(key) }}
-      </span>
-    }
-  </div>
-
-  @if (agent.alive && (workActions.length || globalActions.length || canHeal)) {
-    <div class="actions">
-      <div class="work-side">
-        @for (act of workActions; track act) {
-          <button type="button" class="act" (click)="doAction(act)">
-            {{ actionLabel(act) }}
-          </button>
-        }
-        @if (canHeal) {
-          <button
-            type="button"
-            class="act heal"
-            [class.active]="game.pendingHealDoctorId() === agent.id"
-            [disabled]="!canStartHeal"
-            (click)="onHealClick($event)"
-          >
-            治療
-          </button>
-        }
-      </div>
-      <div class="global-side">
-        @for (act of globalActions; track act) {
-          <button type="button" class="act global" (click)="doAction(act)">
-            {{ actionLabel(act) }}
-          </button>
-        }
-      </div>
+  @if (agent.is_protagonist && agent.alive && protagonistActions.length) {
+    <div class="actions protagonist-actions">
+      @for (act of protagonistActions; track act) {
+        <button type="button" class="act" (click)="doAction(act)">
+          {{ actionLabel(act) }}
+        </button>
+      }
+    </div>
+  }
+  @if (isDead) {
+    <div class="dead-overlay" aria-hidden="true">
+      <span class="dead-skull">💀</span>
     </div>
   }
 </div>

@@ -20,16 +20,22 @@ start_stone = 0.0
 food_per_capita = 1.0          # 每人每日食物
 water_per_capita = 1.0         # 每人每日水源
 wood_decay_per_day = 0.5
-gather_food_base = 4.0
-hunt_food_base = 7.0           # 進階採集（狩獵）
+gather_food_base = 4.0          # 採集（敏捷）
+hunt_food_base = 7.0            # 狩獵（力量）
+ranch_food_base = 5.0           # @deprecated 探索參考用
+work_grade_base_0 = 1.0         # 品級 0 基礎產量
+work_grade_base_1 = 2.0         # 品級 1
+work_grade_base_2 = 4.0         # 品級 2
 chop_wood_base = 6.0
 mine_stone_base = 4.0
 carry_water_base = 4.0
-draw_water_base = 7.0          # 進階採水（引水）
-build_wood_cost = 5.0
-build_fort_gain = 15.0
-engineer_fort_multiplier = 1.6
-fort_start_max = 200.0        # 工事初始容量（建造可擴充）
+draw_water_base = 7.0          # 引水
+herbalism_base = 3.0           # 採藥
+build_wood_cost = 5.0          # @deprecated
+build_fort_gain = 15.0         # @deprecated
+fort_repair_base = 10.0        # 修繕：木材、石材各付此值，恢復同值；每工事等級 ×2
+fort_start_max = 200.0         # 工事初始上限（升級每級 ×2）
+fort_upgrade_base_cost = 500.0 # 升級工事：糧水木石各付此值，每級翻倍
 passive_food_per_farm = 1.0
 farm_water_per_day = 1.0        # 每座農田每日灌溉耗水
 passive_water_per_reservoir = 1.0
@@ -48,7 +54,11 @@ greenhouse_wood_cost = 10.0
 greenhouse_stone_cost = 5.0
 tcm_clinic_wood_cost = 8.0
 tcm_clinic_stone_cost = 7.0
+game_room_wood_cost = 8.0
+game_room_stone_cost = 7.0
+game_room_mental_per_day = 1.0   # 每座精神科診所每日全隊精神 +1
 explore_resource_scale = 0.35   # 探索單種資源 ≈ 對口工作 ×35%，低於專職
+# 以下 explore_*_min/max 已廢棄（探索改用 explore_resource_scale），保留僅相容舊檔
 explore_food_min = 2.0
 explore_food_max = 5.0
 explore_wood_min = 1.0
@@ -79,7 +89,8 @@ sandstorm_outdoor_eff = 0.55
 sandstorm_work_eff = 0.75
 explore_empty_chance = 0.25
 explore_injury_chance = 0.10
-explore_recruit_base = 0.05
+explore_recruit_first_pct = 0.20   # 野外遭遇基準率 20%；÷存活人數，下限見下一行
+explore_recruit_min_pct = 0.01     # 野外遭遇下限 1%（探索／工作共用）
 explore_river_chance = 0.05
 explore_mine_chance = 0.05
 explore_item_chance = 0.10
@@ -92,12 +103,12 @@ explore_resource_chance = 0.20
 
 # ── 角色屬性 ──────────────────────────────────────────────────────────────────
 [character]
-hp_min = 30.0
+hp_min = 50.0
 hp_max = 100.0
-sp_min = 3
-sp_max = 10
-sp_daily_regen = 3              # SP 恢復基礎值；實際 + 隨機(0～體力/5)
-stat_cap = 20
+sp_min = 5
+sp_max = 12
+sp_mental_regen_penalty = 2     # 每降一級精神，每日 SP 恢復少 2（安定=回滿 sp_max）
+stat_caps_by_tier = [20, 30, 40, 50, 65, 80, 95, 110, 130, 150, 200]  # 0階20、1階30…
 stat_roll_min = 8
 stat_roll_max = 14
 mental_stable_min = 70.0
@@ -113,20 +124,30 @@ rest_hp_max = 8.0
 rest_mental_min = 10.0
 rest_mental_max = 15.0
 rest_stress_relief = 15.0
+deprivation_hp_loss = 30.0     # 挨餓或缺水：精神歸 0、每人每日 HP -30
 starvation_days = 3
 thirst_breakdown_days = 3
 gender_stat_bonus = 1          # 男 +1 力量、女 +1 敏捷（0 = 關閉）
 protagonist_stat = 15          # 主角開局五軸
-max_survivors = 16              # 倖存者（夥伴）人數上限，不含主角
+max_survivors = 36              # 倖存者（夥伴）人數上限，不含主角
+
+# ── 營地商店（球類起售 100、水晶 50；每已購 1 件同類價格翻倍） ─────────────────
+[shop]
+orb_base_cost = 100.0
+crystal_base_cost = 50.0
+cost_multiplier = 2.0
+stability_orb_mental_per_day = 5.0   # 每顆安定球：每日全隊精神 +5（無購買即時加成、無上限提升）
 
 # ── 職業與升階 ────────────────────────────────────────────────────────────────
 [profession]
-job_discovery_chance = 0.01      # 1% 探索悟出任意基本職
-promote_chance = 0.001           # 0.1% 對口工作升階或升等
-tier_base_chance = 0.0001       # 舊版（保留）
+grade_up_chance_per_tier = 0.0001   # 升等 0.01%×階數（0階0%，10階0.1%）
+tier_up_chance_per_tier = 0.001    # 升階 0.1%×階數（0階0%，10階1%）
+tier_base_chance = 0.0001       # @deprecated 未使用，保留 serde 相容
 tier_chance_per_10_actions = 0.0001
-tier_pity_count = 500
-max_tier = 5
+tier_pity_counts = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]  # 升階保底：N階→N+1階需 N×100 次
+grade_pity_counts = [3000, 10000]  # 升品保底：0→1 需3000次、1→2 需10000次
+tier_pity_count = 500           # @deprecated
+max_tier = 10
 protagonist_max_grade = 4        # 主角五階段升等：主角(0)→英雄→傳奇→守島者→救世主(4)
 spec_growth_base_min = 30.0     # 專項：(30+10N)%
 spec_growth_base_max = 50.0     #       (50+10N)%
@@ -135,20 +156,16 @@ other_growth_min = 10.0
 other_growth_max = 30.0
 spawn_none = 0.90
 spawn_tier0 = 0.09
-spawn_tier1 = 0.009
-spawn_tier2 = 0.0009
-spawn_tier3 = 0.00009
-spawn_tier4 = 0.00001
-tier_output_bonus_per_level = 0.10  # 0 階 +10%，每升一階再多 +10%
+spawn_tier1 = 0.005   # 徵得 NPC 職業階 tier=1（非品級 grade）
+spawn_tier2 = 0.005   # 徵得 NPC 職業階 tier=2
+tier_output_bonus_per_level = 0.10  # 主動本職產量：0 階 +10%，每升一階再多 +10%
+facility_bonus_pct_per_tier = 5.0   # 設施被動：0 階 0%，每階 +5%，上限 30%
+facility_bonus_pct_max = 30.0
 
 # ── 治療 ──────────────────────────────────────────────────────────────────────
 [healing]
-medical_skill_per_level = 0.10  # 每級 +10% 治療
 heal_roll_min = 1.0
 heal_roll_max = 1.20
-doctor_tier_heal_bonus = 0.03
-medical_skill_upgrade_wood = 10.0
-medical_skill_upgrade_herb = 1.0
 hp_potion_min = 25.0
 hp_potion_max = 40.0
 stability_potion_mental_min = 12.0

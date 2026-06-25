@@ -3,21 +3,30 @@ import { Injectable, computed, signal } from '@angular/core';
 import {
   Agent,
   CampItem,
+  CampUpgrades,
   ChatMessage,
   CommandResult,
   DayReport,
   DEFAULT_PROFESSION_RULES,
+  DEFAULT_SHOP_COSTS,
+  DEFAULT_STAT_CAP,
+  DEFAULT_STAT_CAPS_BY_TIER,
+  FortRepairCost,
+  FortUpgradeCost,
+  agentCanBenefitFromItem,
   Facilities,
   FacilityBuildable,
   FacilityCosts,
   FacilityKind,
+  ShopCosts,
+  ShopItemKind,
   WeatherKind,
-  LifeSkillsView,
   MineShaft,
   normalizeSnapshot,
   campItemCount,
-  canExplore,
-  isMedicalHealer,
+  buildExecuteAllTasks,
+  canAutoExecute,
+  compareAgentsByProfession,
   PassiveBreakdown,
   PlayerAction,
   ProfessionRules,
@@ -31,14 +40,16 @@ export class GameService {
   readonly day = signal(1);
   readonly totalDays = signal(365);
   readonly loopIndex = signal(0);
-  readonly maxSurvivors = signal(16);
+  readonly maxSurvivors = signal(36);
+  readonly statCap = signal(DEFAULT_STAT_CAP);
+  readonly statCapsByTier = signal<number[]>([...DEFAULT_STAT_CAPS_BY_TIER]);
   readonly agents = signal<Agent[]>([]);
   readonly resources = signal<Resources>({
     food: 0,
     water: 0,
     wood: 0,
     stone: 0,
-    fortification: { current: 0, max: 200 },
+    fortification: { current: 0, max: 200, level: 0 },
   });
   readonly passiveRates = signal({ food: 0, water: 0, wood: 0, stone: 0 });
   readonly passiveBreakdown = signal<PassiveBreakdown>({
@@ -58,6 +69,7 @@ export class GameService {
     farm: { wood: 10, stone: 5 },
     greenhouse: { wood: 10, stone: 5 },
     tcm_clinic: { wood: 8, stone: 7 },
+    game_room: { wood: 8, stone: 7 },
   });
   readonly facilityBuildable = signal<FacilityBuildable>({
     reservoir: false,
@@ -65,7 +77,30 @@ export class GameService {
     sawmill: true,
     farm: true,
     greenhouse: true,
-    tcm_clinic: true,
+    tcm_clinic: false,
+    game_room: false,
+  });
+  readonly shopCosts = signal<ShopCosts>({ ...DEFAULT_SHOP_COSTS });
+  readonly fortUpgradeCost = signal<FortUpgradeCost>({
+    food: 500,
+    water: 500,
+    wood: 500,
+    stone: 500,
+  });
+  readonly fortRepairCost = signal<FortRepairCost>({
+    wood: 10,
+    stone: 10,
+    gain: 10,
+  });
+  readonly campUpgrades = signal<CampUpgrades>({
+    meditation_orbs: 0,
+    recovery_orbs: 0,
+    stability_orbs: 0,
+    str_crystals: 0,
+    agi_crystals: 0,
+    wis_crystals: 0,
+    sta_crystals: 0,
+    luk_crystals: 0,
   });
   readonly weather = signal<WeatherKind>('fog');
   readonly professionRules = signal<ProfessionRules>({ ...DEFAULT_PROFESSION_RULES });
@@ -75,9 +110,12 @@ export class GameService {
     if (!id) return null;
     return this.agents().find((a) => a.id === id) ?? null;
   });
-  /** 倖存者名冊（不含主角）。 */
+  /** 倖存者名冊（不含主角；有職業者排前，依職業系排序）。 */
   readonly companions = computed(() =>
-    this.agents().filter((a) => !a.is_protagonist),
+    this.agents()
+      .filter((a) => !a.is_protagonist)
+      .slice()
+      .sort(compareAgentsByProfession),
   );
   readonly protagonistAgent = computed(() =>
     this.agents().find(
@@ -99,15 +137,33 @@ export class GameService {
     sawmills: 0,
     greenhouses: 0,
     tcm_clinics: 0,
+    game_rooms: 0,
   });
   readonly mineShafts = signal<MineShaft[]>([]);
-  readonly lifeSkills = signal<LifeSkillsView>({
-    medicalUpgrade: 0,
-    medicalMax: 0,
-    medicalEffective: 0,
-  });
   readonly omens = signal<string[]>([]);
   readonly messages = signal<ChatMessage[]>([]);
+  /** 職業升等光暈：agentId → 當下 tier（0～10 決定強度）。 */
+  private readonly gradeUpGlowMap = signal<Record<string, number>>({});
+  private readonly gradeUpGlowTick = signal(0);
+
+  gradeUpGlowTier(agentId: string): number | null {
+    this.gradeUpGlowTick();
+    const tier = this.gradeUpGlowMap()[agentId];
+    return tier == null ? null : tier;
+  }
+
+  private flashGradeUpGlow(agentId: string, tier: number): void {
+    const durationMs = 5000;
+    this.gradeUpGlowMap.update((m) => ({ ...m, [agentId]: tier }));
+    this.gradeUpGlowTick.update((n) => n + 1);
+    setTimeout(() => {
+      this.gradeUpGlowMap.update((m) => {
+        const { [agentId]: _removed, ...rest } = m;
+        return rest;
+      });
+      this.gradeUpGlowTick.update((n) => n + 1);
+    }, durationMs);
+  }
   readonly connected = signal(false);
   /** 推進一天處理中（等 day:report 回來才可再按）。 */
   readonly tickInProgress = signal(false);
@@ -115,12 +171,6 @@ export class GameService {
   readonly gameOver = signal(false);
   /** 點選道具後，等待選擇使用對象（左側人物卡或 modal）。 */
   readonly pendingItemUse = signal<CampItem | null>(null);
-  /** 點選治療後，等待選擇受傷夥伴（左側人物卡）。 */
-  readonly pendingHealDoctorId = signal<string | null>(null);
-  readonly pendingHealDoctor = computed(() => {
-    const id = this.pendingHealDoctorId();
-    return id ? this.agents().find((a) => a.id === id) : undefined;
-  });
 
   private ws?: WebSocket;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -226,6 +276,8 @@ export class GameService {
     this.loopIndex.set(snap.loopIndex);
     if (snap.gameOver != null) this.gameOver.set(snap.gameOver);
     if (snap.maxSurvivors != null) this.maxSurvivors.set(snap.maxSurvivors);
+    if (snap.statCap != null) this.statCap.set(snap.statCap);
+    if (snap.statCapsByTier?.length) this.statCapsByTier.set(snap.statCapsByTier);
     this.agents.set(snap.agents);
     this.resources.set(snap.resources);
     this.omens.set(snap.omens);
@@ -235,13 +287,16 @@ export class GameService {
     if (snap.dailyHerbDelta != null) this.dailyHerbDelta.set(snap.dailyHerbDelta);
     if (snap.facilityCosts) this.facilityCosts.set(snap.facilityCosts);
     if (snap.facilityBuildable) this.facilityBuildable.set(snap.facilityBuildable);
+    if (snap.shopCosts) this.shopCosts.set(snap.shopCosts);
+    if (snap.fortUpgradeCost) this.fortUpgradeCost.set(snap.fortUpgradeCost);
+    if (snap.fortRepairCost) this.fortRepairCost.set(snap.fortRepairCost);
+    if (snap.campUpgrades) this.campUpgrades.set(snap.campUpgrades);
     if (snap.weather) this.weather.set(snap.weather);
     if (snap.professionRules) this.professionRules.set(snap.professionRules);
     if (snap.exploration) this.exploration.set(snap.exploration);
     if (snap.inventory) this.inventory.set(snap.inventory);
     if (snap.facilities) this.facilities.set(snap.facilities);
     if (snap.mineShafts) this.mineShafts.set(snap.mineShafts);
-    if (snap.lifeSkills) this.lifeSkills.set(snap.lifeSkills);
   }
 
   private applyReport(r: DayReport): void {
@@ -299,6 +354,10 @@ export class GameService {
         { name: '徵召', text: `新夥伴加入：${r.recruited!.name}` },
       ]);
     }
+    if (r.grade_up && r.agentId) {
+      const tier = r.gradeUpTier ?? 0;
+      this.flashGradeUpGlow(r.agentId, tier);
+    }
   }
 
   refreshState(): void {
@@ -338,10 +397,6 @@ export class GameService {
     });
   }
 
-  talk(agentId: string, prompt: string): void {
-    this.http.post('/api/talk', { agentId, prompt }).subscribe();
-  }
-
   exile(agentId: string): void {
     if (this.gameOver()) return;
     this.http.post<CommandResult>('/api/exile', { agentId }).subscribe();
@@ -352,68 +407,38 @@ export class GameService {
     this.http.post<CommandResult>('/api/command', { agentId, action }).subscribe();
   }
 
-  canExploreAll(): boolean {
-    return this.companions().some((a) => canExplore(a));
+  canAutoExecuteAll(): boolean {
+    return this.agentsForAuto().some((a) => canAutoExecute(a));
   }
 
-  exploreAll(): void {
+  /** 夥伴自動：有職業做對口工作，無職業探索（不含主角）。 */
+  autoExecuteAll(): void {
     if (this.gameOver()) return;
-    const ids = this.companions().filter((a) => canExplore(a)).map((a) => a.id);
-    if (!ids.length) {
-      alert('沒有可探索的夥伴（需存活、有 SP、未休整、非崩潰）。');
+    const tasks = buildExecuteAllTasks(this.agentsForAuto());
+    if (!tasks.length) {
+      alert('沒有可執行的夥伴（需存活、有 SP、非偏執／崩潰、今日未強制休息）。');
       return;
     }
-    this.commandSequence(ids, 'explore');
+    this.commandSequenceMixed(tasks);
   }
 
-  private commandSequence(agentIds: string[], action: PlayerAction, index = 0): void {
-    if (index >= agentIds.length) return;
+  /** 僅倖存者（不含主角）。 */
+  private agentsForAuto(): Agent[] {
+    return this.companions().filter((a) => a.alive);
+  }
+
+  private commandSequenceMixed(
+    tasks: { id: string; action: PlayerAction }[],
+    index = 0,
+  ): void {
+    if (index >= tasks.length) return;
+    const { id, action } = tasks[index];
     this.http
-      .post<CommandResult>('/api/command', { agentId: agentIds[index], action })
+      .post<CommandResult>('/api/command', { agentId: id, action })
       .subscribe({
-        next: () => this.commandSequence(agentIds, action, index + 1),
-        error: () => this.commandSequence(agentIds, action, index + 1),
+        next: () => this.commandSequenceMixed(tasks, index + 1),
+        error: () => this.commandSequenceMixed(tasks, index + 1),
       });
-  }
-
-  healTargets(doctorId: string): Agent[] {
-    return this.agents().filter(
-      (a) => a.alive && a.hp < a.max_hp && a.id !== doctorId,
-    );
-  }
-
-  canStartHeal(doctorId: string): boolean {
-    const doc = this.agents().find((a) => a.id === doctorId);
-    if (!doc?.alive || !isMedicalHealer(doc)) return false;
-    if ((doc.heals_used_today ?? 0) >= 1) return false;
-    return this.healTargets(doctorId).length > 0;
-  }
-
-  startHeal(doctorId: string): void {
-    if (this.gameOver()) return;
-    if (!this.canStartHeal(doctorId)) return;
-    if (this.pendingHealDoctorId() === doctorId) {
-      this.pendingHealDoctorId.set(null);
-      return;
-    }
-    this.cancelItemUse();
-    this.pendingHealDoctorId.set(doctorId);
-  }
-
-  cancelHeal(): void {
-    this.pendingHealDoctorId.set(null);
-  }
-
-  applyHealTo(targetId: string): void {
-    const doctorId = this.pendingHealDoctorId();
-    if (!doctorId) return;
-    this.pendingHealDoctorId.set(null);
-    this.heal(doctorId, targetId);
-  }
-
-  heal(doctorId: string, targetId: string): void {
-    if (this.gameOver()) return;
-    this.http.post<CommandResult>('/api/heal', { doctorId, targetId }).subscribe();
   }
 
   buildFacility(facility: FacilityKind): void {
@@ -426,6 +451,35 @@ export class GameService {
     this.http
       .post<CommandResult>('/api/build-facility', { agentId: p.id, facility })
       .subscribe();
+  }
+
+  purchaseShop(item: ShopItemKind): void {
+    if (this.gameOver()) return;
+    this.http
+      .post<CommandResult>('/api/purchase-shop', { item })
+      .subscribe();
+  }
+
+  upgradeFort(): void {
+    if (this.gameOver()) return;
+    this.http.post<CommandResult>('/api/upgrade-fort', {}).subscribe();
+  }
+
+  canRepairFort(): boolean {
+    const p = this.protagonist();
+    if (!p || !p.alive || this.gameOver()) return false;
+    const fort = this.resources().fortification;
+    if (fort.current >= fort.max) return false;
+    const cost = this.fortRepairCost();
+    const r = this.resources();
+    if (r.wood < cost.wood || r.stone < cost.stone) return false;
+    return p.sp > 0 && (p.mental_state === 'stable' || p.mental_state === 'strained' || p.mental_state === 'shaken');
+  }
+
+  repairFort(): void {
+    const p = this.protagonist();
+    if (!p || !this.canRepairFort()) return;
+    this.command(p.id, 'build');
   }
 
   protagonistDead(): boolean {
@@ -463,9 +517,9 @@ export class GameService {
   }
 
   itemTargets(item: CampItem): Agent[] {
-    const agents = this.agents();
-    if (item === 'revival') return agents.filter((a) => !a.alive);
-    return agents.filter((a) => a.alive);
+    return this.agents().filter((a) =>
+      agentCanBenefitFromItem(a, item, this.statCapsByTier()),
+    );
   }
 
   startItemUse(item: CampItem): void {
@@ -476,7 +530,6 @@ export class GameService {
       this.pendingItemUse.set(null);
       return;
     }
-    this.cancelHeal();
 
     const targets = this.itemTargets(item);
     if (!targets.length) {
@@ -505,16 +558,11 @@ export class GameService {
       .subscribe({ next: () => this.refreshState() });
   }
 
-  upgradeMedical(): void {
-    if (this.gameOver()) return;
-    this.http.post<CommandResult>('/api/life-skill/upgrade', {}).subscribe();
+  closeAgentDetail(): void {
+    this.detailAgentId.set(null);
   }
 
   openAgentDetail(agentId: string): void {
     this.detailAgentId.set(agentId);
-  }
-
-  closeAgentDetail(): void {
-    this.detailAgentId.set(null);
   }
 }

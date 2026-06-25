@@ -25,69 +25,82 @@ h3:first-child {
   margin-bottom: 4px;
 }
 
-.fac-owned {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: 6px;
-  padding: 6px 8px;
-  background: #0f1115aa;
-  border: 1px solid #3a4a3f44;
-  border-radius: 6px;
-}
-
-.fac-line {
-  display: grid;
-  grid-template-columns: 4.5em 1fr;
-  column-gap: 8px;
-  align-items: baseline;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.fac-label {
-  color: #e8e1d5cc;
-  font-weight: 600;
-}
-
-.fac-meta {
-  text-align: right;
-  color: #e8e1d599;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.build-btns,
-.build-cost {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-
-.build-cost {
-  margin-top: 6px;
-  padding: 6px 8px;
-  background: #0f1115aa;
-  border: 1px solid #3a4a3f44;
-  border-radius: 6px;
-  font-size: 11px;
-}
-
-.build-cost .short {
-  color: #c8553d;
-  font-weight: 600;
-}
-
-.build-cost .confirm {
-  margin-left: auto;
-}
-
 .build-note {
-  margin: 0 0 4px;
+  margin: 0 0 8px;
   font-size: 11px;
   color: #e8e1d566;
+}
+
+.build-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.build-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 10px;
+  min-height: 52px;
+  border-radius: 6px;
+  border: 1px solid #34d39955;
+  background: #1a2e24;
+  color: #e8e1d5;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+
+.build-card:hover:not(:disabled) {
+  background: #234a36;
+  border-color: #34d399;
+}
+
+.build-card.disabled,
+.build-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: #1a1f24;
+  border-color: #ffffff18;
+  color: #e8e1d577;
+}
+
+.build-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.build-hint {
+  font-size: 10px;
+  color: #94a3b899;
+  line-height: 1.2;
+}
+
+.shop-card {
+  border-color: #60a5fa55;
+  background: #1a2430;
+}
+
+.shop-card:hover:not(:disabled) {
+  background: #243a52;
+  border-color: #60a5fa;
+}
+
+.build-cost-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.build-cost-line .short {
+  color: #c8553d;
+  font-weight: 600;
 }
 
 .sm {
@@ -98,26 +111,4 @@ h3:first-child {
   border: 1px solid #ffffff22;
   border-radius: 4px;
   cursor: pointer;
-}
-
-.build-btn.active {
-  border-color: #34d399;
-  box-shadow: 0 0 0 1px #34d39966;
-}
-
-.build-btn.unavailable {
-  opacity: 0.45;
-  color: #e8e1d577;
-  background: #1a1f24;
-  border-color: #ffffff11;
-}
-
-.sm.active {
-  border-color: #34d399;
-  box-shadow: 0 0 0 1px #34d39966;
-}
-
-.sm:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }

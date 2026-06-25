@@ -1,4 +1,4 @@
-//! 設施建造、生活技能升級（docs/05 §4、§11）。
+//! 設施建造（docs/05 §4、§11）。
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,7 @@ pub fn facility_count(state: &GameState, kind: FacilityKind) -> u32 {
         FacilityKind::Farm => state.facilities.farms,
         FacilityKind::Greenhouse => state.facilities.greenhouses,
         FacilityKind::TcmClinic => state.facilities.tcm_clinics,
+        FacilityKind::GameRoom => state.facilities.game_rooms,
     }
 }
 
@@ -59,6 +60,10 @@ pub fn facility_base_cost(config: &GameConfig, kind: FacilityKind) -> BuildCost 
             wood: e.tcm_clinic_wood_cost,
             stone: e.tcm_clinic_stone_cost,
         },
+        FacilityKind::GameRoom => BuildCost {
+            wood: e.game_room_wood_cost,
+            stone: e.game_room_stone_cost,
+        },
     }
 }
 
@@ -72,15 +77,58 @@ pub fn facility_build_cost(state: &GameState, config: &GameConfig, kind: Facilit
     )
 }
 
+/// 每位醫師可各建外科／精神科診所 N 座：1 + tier÷2（0～1 階→1，2～3→2，…，10 階→6）。
+pub fn clinic_slots_per_doctor(tier: u8) -> u32 {
+    1 + (tier / 2) as u32
+}
+
+/// 營地可建的外科或精神科診所上限（兩類各自獨立計數，上限相同）。
+pub fn max_clinics_per_type(state: &GameState) -> u32 {
+    state
+        .agents
+        .iter()
+        .filter(|a| a.alive && a.is_doctor())
+        .map(|a| clinic_slots_per_doctor(a.job.tier))
+        .sum()
+}
+
+pub fn clinic_buildable(state: &GameState, kind: FacilityKind) -> bool {
+    let max = max_clinics_per_type(state);
+    if max == 0 {
+        return false;
+    }
+    match kind {
+        FacilityKind::TcmClinic => state.facilities.tcm_clinics < max,
+        FacilityKind::GameRoom => state.facilities.game_rooms < max,
+        _ => false,
+    }
+}
+
+fn clinic_build_fail(state: &GameState, kind: FacilityKind) -> Option<String> {
+    if state.alive_doctors() == 0 {
+        return Some("營地需有醫師（药童系進階以上）才能建造診所。".to_string());
+    }
+    let max = max_clinics_per_type(state);
+    let n = facility_count(state, kind);
+    if n >= max {
+        return Some(format!(
+            "{}已達上限 {}/{}（每位醫師各可建外科、精神科診所；階位越高可建越多，多名醫師累加）",
+            kind.label(),
+            n,
+            max
+        ));
+    }
+    None
+}
+
 pub fn facility_buildable(state: &GameState, kind: FacilityKind) -> bool {
     match kind {
         FacilityKind::Reservoir => state.facilities.reservoirs < state.exploration.rivers_unlocked,
         FacilityKind::MineShaft => {
             (state.mine_shafts.len() as u32) < state.exploration.mines_unlocked
         }
-        FacilityKind::Sawmill | FacilityKind::Farm | FacilityKind::Greenhouse | FacilityKind::TcmClinic => {
-            true
-        }
+        FacilityKind::Sawmill | FacilityKind::Farm | FacilityKind::Greenhouse => true,
+        FacilityKind::TcmClinic | FacilityKind::GameRoom => clinic_buildable(state, kind),
     }
 }
 
@@ -92,6 +140,7 @@ pub fn all_facility_build_costs(state: &GameState, config: &GameConfig) -> Vec<(
         FacilityKind::Farm,
         FacilityKind::Greenhouse,
         FacilityKind::TcmClinic,
+        FacilityKind::GameRoom,
     ]
     .into_iter()
     .map(|k| (k, facility_build_cost(state, config, k)))
@@ -116,6 +165,7 @@ pub enum FacilityKind {
     Farm,
     Greenhouse,
     TcmClinic,
+    GameRoom,
 }
 
 impl FacilityKind {
@@ -126,7 +176,8 @@ impl FacilityKind {
             FacilityKind::Sawmill => "伐木機",
             FacilityKind::Farm => "農田",
             FacilityKind::Greenhouse => "培養間",
-            FacilityKind::TcmClinic => "中醫診所",
+            FacilityKind::TcmClinic => "外科診所",
+            FacilityKind::GameRoom => "精神科診所",
         }
     }
 }
@@ -150,7 +201,7 @@ pub fn build_facility(
         return fail("SP 不足。");
     }
     if state.agents[idx].rested_today {
-        return fail("今日已休整，無法工作。");
+        return fail("今日已強制休息，無法工作。");
     }
     if !state.agents[idx].is_protagonist
         && state.agents[idx].job.line == Some(crate::profession::BaseLine::Medical)
@@ -247,6 +298,9 @@ pub fn build_facility(
             ))
         }
         FacilityKind::TcmClinic => {
+            if let Some(msg) = clinic_build_fail(state, kind) {
+                return fail(&msg);
+            }
             let cost = facility_build_cost(state, config, kind);
             if !can_afford(state, &cost) {
                 return fail(&format!(
@@ -258,8 +312,27 @@ pub fn build_facility(
             state.facilities.tcm_clinics += 1;
             consume_work(state, idx);
             ok(&format!(
-                "【{}】建成中醫診所，醫師每日可轉化藥草補血（1 藥草 = 1 HP）",
+                "【{}】建成外科診所，醫師每日可轉化藥草補血（1 藥草 = 1 HP）",
                 name
+            ))
+        }
+        FacilityKind::GameRoom => {
+            if let Some(msg) = clinic_build_fail(state, kind) {
+                return fail(&msg);
+            }
+            let cost = facility_build_cost(state, config, kind);
+            if !can_afford(state, &cost) {
+                return fail(&format!(
+                    "材料不足（需 {:.0} 木、{:.0} 石）",
+                    cost.wood, cost.stone
+                ));
+            }
+            pay_cost(state, &cost);
+            state.facilities.game_rooms += 1;
+            consume_work(state, idx);
+            ok(&format!(
+                "【{}】建成精神科診所，每日全隊精神 +{:.0}",
+                name, e.game_room_mental_per_day
             ))
         }
     };
@@ -277,41 +350,16 @@ fn consume_work(state: &mut GameState, idx: usize) {
     agent.worked_today = true;
 }
 
-pub fn upgrade_medical_skill(state: &mut GameState, config: &GameConfig) -> CommandResult {
-    let max = state.medical_skill_max();
-    if max == 0 {
-        return fail("營地沒有醫師，無法升級治療生活技能。");
-    }
-    if state.life_skills.medical_upgrade >= max {
-        return fail(&format!("治療生活技能已達上限 Lv{}（醫師人數）。", max));
-    }
-    let h = &config.healing;
-    if state.resources.wood < h.medical_skill_upgrade_wood || state.inventory.herbs < h.medical_skill_upgrade_herb
-    {
-        return fail(&format!(
-            "耗材不足（需 {:.0} 木、{:.0} 藥草）",
-            h.medical_skill_upgrade_wood, h.medical_skill_upgrade_herb
-        ));
-    }
-    state.resources.wood -= h.medical_skill_upgrade_wood;
-    state.inventory.herbs -= h.medical_skill_upgrade_herb;
-    state.life_skills.medical_upgrade += 1;
-    let lv = state.life_skills.medical_upgrade;
-    let pct = (config.healing.medical_skill_per_level * lv as f64 * 100.0).round();
-    state.floor_economy();
-    ok(&format!(
-        "治療生活技能升至 Lv{}（治療量 +{:.0}%）",
-        lv, pct
-    ))
-}
-
 fn fail(msg: &str) -> CommandResult {
     CommandResult {
         ok: false,
         message: msg.to_string(),
         log_lines: None,
         recruited: None,
+        agent_id: None,
         tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
         job_discovered: None,
     }
 }
@@ -322,7 +370,10 @@ fn ok(msg: &str) -> CommandResult {
         message: msg.to_string(),
         log_lines: None,
         recruited: None,
+        agent_id: None,
         tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
         job_discovered: None,
     }
 }
@@ -347,7 +398,8 @@ mod tests {
     fn build_mine_shaft_without_operator() {
         let cfg = GameConfig::default();
         let mut s = miner_state();
-        let r = build_facility(&mut s, &cfg, "player", FacilityKind::MineShaft);
+        let pid = s.agents[0].id.clone();
+        let r = build_facility(&mut s, &cfg, &pid, FacilityKind::MineShaft);
         assert!(r.ok);
         assert_eq!(s.mine_shafts.len(), 1);
     }
@@ -363,6 +415,7 @@ mod tests {
             (e.farm_wood_cost, e.farm_stone_cost),
             (e.greenhouse_wood_cost, e.greenhouse_stone_cost),
             (e.tcm_clinic_wood_cost, e.tcm_clinic_stone_cost),
+            (e.game_room_wood_cost, e.game_room_stone_cost),
         ];
         for (wood, stone) in costs {
             assert!((wood + stone - 15.0).abs() < 1e-6, "wood={wood} stone={stone}");
@@ -387,7 +440,57 @@ mod tests {
     fn reservoir_needs_river() {
         let cfg = GameConfig::default();
         let mut s = miner_state();
-        let r = build_facility(&mut s, &cfg, "player", FacilityKind::Reservoir);
+        let pid = s.agents[0].id.clone();
+        let r = build_facility(&mut s, &cfg, &pid, FacilityKind::Reservoir);
         assert!(!r.ok);
+    }
+
+    #[test]
+    fn clinic_slots_by_tier() {
+        assert_eq!(clinic_slots_per_doctor(0), 1);
+        assert_eq!(clinic_slots_per_doctor(1), 1);
+        assert_eq!(clinic_slots_per_doctor(2), 2);
+        assert_eq!(clinic_slots_per_doctor(3), 2);
+        assert_eq!(clinic_slots_per_doctor(4), 3);
+        assert_eq!(clinic_slots_per_doctor(5), 3);
+        assert_eq!(clinic_slots_per_doctor(10), 6);
+    }
+
+    #[test]
+    fn surgical_clinic_needs_doctor() {
+        let cfg = GameConfig::default();
+        let mut s = miner_state();
+        let pid = s.agents[0].id.clone();
+        let r = build_facility(&mut s, &cfg, &pid, FacilityKind::TcmClinic);
+        assert!(!r.ok);
+        let r2 = build_facility(&mut s, &cfg, &pid, FacilityKind::GameRoom);
+        assert!(!r2.ok);
+    }
+
+    #[test]
+    fn clinic_cap_per_doctor_tier() {
+        use crate::models::Gender;
+        use crate::profession::{BaseLine, ProfessionSlot};
+
+        let cfg = GameConfig::default();
+        let mut s = miner_state();
+        let mut doc = Agent::random("d", "醫", Gender::Female, &cfg, &mut crate::rng::Rng::new(1));
+        let mut job = ProfessionSlot::with_line(BaseLine::Medical, 0);
+        job.grade = 1;
+        doc.job = job;
+        s.agents.push(doc);
+
+        let pid = s.agents[0].id.clone();
+        assert_eq!(max_clinics_per_type(&s), 1);
+        assert!(build_facility(&mut s, &cfg, &pid, FacilityKind::TcmClinic).ok);
+        assert!(!facility_buildable(&s, FacilityKind::TcmClinic));
+        s.agents[0].worked_today = false;
+        assert!(build_facility(&mut s, &cfg, &pid, FacilityKind::GameRoom).ok);
+        assert!(!facility_buildable(&s, FacilityKind::GameRoom));
+
+        s.agents[1].job.tier = 2;
+        assert_eq!(max_clinics_per_type(&s), 2);
+        assert!(facility_buildable(&s, FacilityKind::TcmClinic));
+        assert!(facility_buildable(&s, FacilityKind::GameRoom));
     }
 }

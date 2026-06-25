@@ -1,50 +1,47 @@
 <div class="camp">
-  <h3>生活技能</h3>
-  <div class="skill-row">
-    治療 Lv.{{ game.lifeSkills().medicalEffective }}/{{
-      game.lifeSkills().medicalMax
-    }}
-    <button class="sm" (click)="game.upgradeMedical()">升級</button>
+  <h3>建造設施</h3>
+  <p class="build-note">
+    由主角建造；同類耗材 +50%/座。中醫／精神科診所需药童系進階（藥師）以上；每人各可建 1 座，職業階 tier 2、4…再多 1（累加）。
+  </p>
+  <div class="build-grid">
+    @for (card of facilityCards; track card.kind) {
+      <button
+        type="button"
+        class="build-card"
+        [class.disabled]="!card.enabled"
+        [disabled]="!card.enabled"
+        (click)="build(card.kind)"
+      >
+        <span class="build-title">{{ card.label }}({{ card.count }})</span>
+        <span class="build-cost-line">
+          <span [class.short]="card.shortWood">木材 {{ card.cost.wood }}</span>
+          <span [class.short]="card.shortStone">石材 {{ card.cost.stone }}</span>
+        </span>
+      </button>
+    }
   </div>
 
-  <h3>建造設施</h3>
-  <div class="fac-owned">
-    @for (line of facilityLines; track line.key) {
-      <div class="fac-line">
-        <span class="fac-label">{{ line.label }}</span>
-        <span class="fac-meta">{{ line.meta }}</span>
-      </div>
-    }
-  </div>
-  <p class="build-note">由主角動手建造；同類設施越多，耗材越高（+50%/座）</p>
-  <div class="build-btns">
-    @for (kind of facilityKinds; track kind) {
+  <h3>道具購買</h3>
+  <p class="build-note">球類起售各資源 100、水晶 50；同類每買 1 件下次價格翻倍</p>
+  <div class="build-grid">
+    @for (card of shopCards; track card.id) {
       <button
         type="button"
-        class="sm build-btn"
-        [class.active]="selectedBuild() === kind"
-        [class.unavailable]="!canBuild(kind)"
-        (click)="toggleBuild(kind)"
+        class="build-card shop-card"
+        [class.disabled]="!card.enabled"
+        [disabled]="!card.enabled"
+        (click)="purchase(card.id)"
       >
-        {{ facilityLabels[kind] }}
+        <span class="build-title">{{ card.label }}({{ card.count }})</span>
+        <span class="build-hint">{{ card.hint }}</span>
+        <span class="build-cost-line">
+          <span [class.short]="card.shortFood">糧 {{ card.cost.food }}</span>
+          <span [class.short]="card.shortWater">水 {{ card.cost.water }}</span>
+          <span [class.short]="card.shortWood">木 {{ card.cost.wood }}</span>
+          <span [class.short]="card.shortStone">石 {{ card.cost.stone }}</span>
+          <span [class.short]="card.shortHerbs">藥 {{ card.cost.herbs }}</span>
+        </span>
       </button>
     }
   </div>
-  @if (selectedBuild(); as kind) {
-    @let cost = buildCost(kind);
-    @let res = game.resources();
-    <div class="build-cost">
-      <span>耗材：</span>
-      <span [class.short]="floorAmt(res.wood) < cost.wood">木 {{ cost.wood }}</span>
-      <span [class.short]="floorAmt(res.stone) < cost.stone">石 {{ cost.stone }}</span>
-      <button
-        type="button"
-        class="sm confirm"
-        [disabled]="!canAfford(cost)"
-        (click)="confirmBuild(kind)"
-      >
-        建造
-      </button>
-    </div>
-  }
 </div>
