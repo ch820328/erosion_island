@@ -158,6 +158,13 @@ impl GameLoop {
         crate::resources::upgrade_fortification(&mut self.state, &self.config)
     }
 
+    pub fn issue_repair_fort(&mut self) -> CommandResult {
+        if self.state.game_over {
+            return game_over_block();
+        }
+        crate::resources::repair_fortification(&mut self.state, &self.config)
+    }
+
     pub fn issue_use_item(
         &mut self,
         item: CampItem,
@@ -763,7 +770,9 @@ mod tests {
         assert!(r.ok);
         assert_eq!(g.state.agents[2].sp, 0);
         let fort = g.state.resources.fortification.current;
-        assert!(fort >= 100.0);
+        assert!(fort > 0.0);
+        assert_eq!(g.state.resources.wood, 200.0);
+        assert_eq!(g.state.resources.stone, 200.0);
 
         let first_day = g.state.schedule[0].disaster_day;
         while g.state.current_day < first_day {

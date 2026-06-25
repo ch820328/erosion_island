@@ -69,6 +69,7 @@ async fn main() {
         .route("/api/build-facility", post(post_build_facility))
         .route("/api/purchase-shop", post(post_purchase_shop))
         .route("/api/upgrade-fort", post(post_upgrade_fort))
+        .route("/api/repair-fort", post(post_repair_fort))
         .route("/api/use-item", post(post_use_item))
         .route("/api/exile", post(post_exile))
         .route("/ws", get(ws_handler))
@@ -370,6 +371,15 @@ async fn post_upgrade_fort(State(st): State<AppState>) -> impl IntoResponse {
     let result = {
         let mut game = st.game.lock().unwrap();
         game.issue_upgrade_fort()
+    };
+    push_result(&st, result.clone());
+    Json(result).into_response()
+}
+
+async fn post_repair_fort(State(st): State<AppState>) -> impl IntoResponse {
+    let result = {
+        let mut game = st.game.lock().unwrap();
+        game.issue_repair_fort()
     };
     push_result(&st, result.clone());
     Json(result).into_response()

@@ -121,8 +121,8 @@ export class App implements OnInit, OnDestroy {
   fortRepairTooltip(): string {
     const c = this.game.fortRepairCost();
     return (
-      `主角修繕：每次 SP 耗木 ${formatAmt(c.wood)}、石 ${formatAmt(c.stone)}，` +
-      `恢復 ${formatAmt(c.gain)} 工事（工事等級每升一級 ×2）`
+      `工事修理：耗木 ${formatAmt(c.wood)}、石 ${formatAmt(c.stone)}，` +
+      `恢復 ${formatAmt(c.gain)}（工事等級每升一級 ×2；不耗 SP）`
     );
   }
 

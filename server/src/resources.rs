@@ -461,34 +461,78 @@ fn cmd_chop(
     ok_msg(&format!("【{}】伐木歸來，+{:.0} 木材", name, gain))
 }
 
-fn cmd_build(state: &mut GameState, idx: usize, config: &GameConfig, name: &str) -> CommandResult {
+/// 修繕工作產量：與資源生產同公式，再 ÷2 無條件進位。
+fn build_work_fort_gain(rng: &mut Rng, agent: &Agent, config: &GameConfig, eff: f64) -> f64 {
+    let production = finalize_work_gain(resource_work_gain(rng, agent, config, eff));
+    if production <= 0.0 {
+        return 0.0;
+    }
+    (production / 2.0).ceil()
+}
+
+fn cmd_build(
+    state: &mut GameState,
+    idx: usize,
+    config: &GameConfig,
+    rng: &mut Rng,
+    name: &str,
+) -> CommandResult {
     let agent = &state.agents[idx];
     let is_apprentice = matches!(agent.job.line, Some(BaseLine::Apprentice));
     if !agent.is_protagonist && !is_apprentice {
         return fail(&format!("【{}】無法修繕工事。", name));
     }
+    if state.resources.fortification.current >= state.resources.fortification.max {
+        return fail(&format!("【{}】工事已滿，無需修繕。", name));
+    }
+    let eff = work_efficiency(agent, config, state.weather, PlayerAction::Build);
+    let gain = build_work_fort_gain(rng, agent, config, eff);
+    if gain <= 0.0 {
+        return fail(&format!("【{}】修繕無成效。", name));
+    }
+    let fort = &mut state.resources.fortification;
+    fort.repair(gain);
+    ok_msg(&format!(
+        "【{}】修繕工事 +{:.0}，工事 {}/{}",
+        name, gain, fort.current, fort.max
+    ))
+}
+
+/// 工事區「修理」：木材、石材各 `base × 2^level`，恢復同值（與修繕工作無關）。
+pub fn repair_fortification(state: &mut GameState, config: &GameConfig) -> CommandResult {
     let fort = &state.resources.fortification;
     if fort.current >= fort.max {
-        return fail(&format!("【{}】工事已滿，無需修繕。", name));
+        return fail("工事已滿，無需修理。");
     }
     let unit = fort_repair_unit(config, fort.level);
     if state.resources.wood < unit || state.resources.stone < unit {
         return fail(&format!(
-            "【{}】修繕需木材、石材各 {:.0}（現有 {:.0}/{:.0}）",
-            name, unit, state.resources.wood, state.resources.stone
+            "資源不足（修理需木材、石材各 {:.0}；現有 {:.0}/{:.0}）",
+            unit, state.resources.wood, state.resources.stone
         ));
     }
     state.resources.wood -= unit;
     state.resources.stone -= unit;
-    let fort = &mut state.resources.fortification;
-    fort.repair(unit);
-    ok_msg(&format!(
-        "【{}】修繕工事 +{:.0}，工事 {}/{}",
-        name, unit, fort.current, fort.max
-    ))
+    state.resources.fortification.repair(unit);
+    state.floor_economy();
+    let fort = &state.resources.fortification;
+    CommandResult {
+        ok: true,
+        message: format!(
+            "工事修理 +{:.0}（木 {:.0}、石 {:.0}），工事 {}/{}",
+            unit, unit, unit, fort.current, fort.max
+        ),
+        log_lines: None,
+        recruited: None,
+        agent_id: None,
+        tier_up: None,
+        grade_up: None,
+        grade_up_tier: None,
+        job_discovered: None,
+    }
 }
 
-/// 修繕單次：木材、石材各 `base × 2^level`，恢復同值。
+/// 工事修理單次：木材、石材各 `base × 2^level`，恢復同值。
 pub fn fort_repair_unit(config: &GameConfig, level: u32) -> f64 {
     config.economy.fort_repair_base * 2f64.powi(level as i32)
 }
@@ -605,7 +649,7 @@ fn dispatch_work_once(
     match action {
         PlayerAction::Gather => cmd_gather(state, idx, config, rng, name),
         PlayerAction::ChopWood => cmd_chop(state, idx, config, rng, name),
-        PlayerAction::Build => cmd_build(state, idx, config, name),
+        PlayerAction::Build => cmd_build(state, idx, config, rng, name),
         PlayerAction::Mine => cmd_mine(state, idx, config, rng, name),
         PlayerAction::DrawWater => cmd_draw_water(state, idx, config, rng, name),
         PlayerAction::Herbalism => cmd_herbalism(state, idx, config, rng, name),
@@ -1160,11 +1204,11 @@ mod tests {
     }
 
     #[test]
-    fn apprentice_build_costs_wood_stone_per_sp() {
+    fn apprentice_build_free_uses_production_halved() {
         let cfg = GameConfig::default();
         let mut s = state_with(1);
-        s.resources.wood = 100.0;
-        s.resources.stone = 100.0;
+        s.resources.wood = 50.0;
+        s.resources.stone = 50.0;
         let mut job = ProfessionSlot::with_line(BaseLine::Apprentice, 0);
         job.grade = 2;
         s.agents[0].job = job;
@@ -1182,34 +1226,21 @@ mod tests {
         assert!(r.ok);
         assert_eq!(s.resources.wood, 50.0);
         assert_eq!(s.resources.stone, 50.0);
-        assert_eq!(s.resources.fortification.current, 50.0);
+        assert!(s.resources.fortification.current > 0.0);
         assert_eq!(s.agents[0].sp, 0);
     }
 
     #[test]
-    fn protagonist_build_costs_wood_stone() {
+    fn repair_fortification_costs_wood_stone() {
         let cfg = GameConfig::default();
         let mut s = state_with(1);
         s.resources.wood = 50.0;
         s.resources.stone = 50.0;
-        s.agents[0].is_protagonist = true;
-        s.agents[0].job = ProfessionSlot::default();
-        s.agents[0].sp = 3;
-        let mut rng = Rng::new(1);
-        let r = execute_action(
-            &mut s,
-            &cfg,
-            "a0",
-            PlayerAction::Build,
-            &mut rng,
-            1,
-            0,
-        );
+        let r = super::repair_fortification(&mut s, &cfg);
         assert!(r.ok);
-        assert_eq!(s.agents[0].sp, 0);
-        assert_eq!(s.resources.wood, 20.0);
-        assert_eq!(s.resources.stone, 20.0);
-        assert_eq!(s.resources.fortification.current, 30.0);
+        assert_eq!(s.resources.wood, 40.0);
+        assert_eq!(s.resources.stone, 40.0);
+        assert_eq!(s.resources.fortification.current, 10.0);
     }
 
     #[test]

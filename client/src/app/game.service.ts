@@ -466,20 +466,17 @@ export class GameService {
   }
 
   canRepairFort(): boolean {
-    const p = this.protagonist();
-    if (!p || !p.alive || this.gameOver()) return false;
+    if (this.gameOver()) return false;
     const fort = this.resources().fortification;
     if (fort.current >= fort.max) return false;
     const cost = this.fortRepairCost();
     const r = this.resources();
-    if (r.wood < cost.wood || r.stone < cost.stone) return false;
-    return p.sp > 0 && (p.mental_state === 'stable' || p.mental_state === 'strained' || p.mental_state === 'shaken');
+    return r.wood >= cost.wood && r.stone >= cost.stone;
   }
 
   repairFort(): void {
-    const p = this.protagonist();
-    if (!p || !this.canRepairFort()) return;
-    this.command(p.id, 'build');
+    if (!this.canRepairFort()) return;
+    this.http.post<CommandResult>('/api/repair-fort', {}).subscribe();
   }
 
   protagonistDead(): boolean {
