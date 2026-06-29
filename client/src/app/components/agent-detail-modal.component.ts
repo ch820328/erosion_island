@@ -4,13 +4,18 @@ import {
   Agent,
   agentStatCap,
   formatPercent,
+  floorAmt,
+  formatWorkOutputRange,
   GENDER_LABEL,
+  gradePityThreshold,
   gradeUpDisplayChance,
   jobDisplay,
+  pityProgressLabel,
   protagonistNextTitle,
   MENTAL_LABEL,
   nextTierLabel,
   STAT_LABEL,
+  tierPityThreshold,
   tierUpDisplayChance,
 } from '../models';
 import { GameService } from '../game.service';
@@ -32,8 +37,12 @@ interface RadarPoint {
 export class AgentDetailModalComponent {
   protected readonly game = inject(GameService);
   protected readonly formatPct = formatPercent;
+  protected readonly formatWorkOutputRange = formatWorkOutputRange;
   protected readonly jobDisplay = jobDisplay;
   protected readonly nextTierLabel = nextTierLabel;
+  protected readonly pityProgress = pityProgressLabel;
+  protected readonly tierPityThreshold = tierPityThreshold;
+  protected readonly gradePityThreshold = gradePityThreshold;
   protected readonly statKeys = ['str', 'agi', 'wis', 'sta', 'luk'] as const;
 
   readonly agent = this.game.detailAgent;
@@ -59,6 +68,14 @@ export class AgentDetailModalComponent {
 
   mental(a: Agent): string {
     return MENTAL_LABEL[a.mental_state] ?? a.mental_state;
+  }
+
+  mentalValue(a: Agent): number {
+    return floorAmt(a.mental);
+  }
+
+  mentalPct(a: Agent): number {
+    return Math.max(0, Math.min(100, Math.round(a.mental)));
   }
 
   tierUpChance(a: Agent): number {

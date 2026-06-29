@@ -63,6 +63,7 @@
 ```bash
 # 後端：跑一場可重現的 365 天模擬（核心引擎驗收）
 cd server && cargo run --bin sim                 # 或 -- --seed 7 --loops 2
+cargo run --bin sim -- --batch 100               # 100 局批量平衡報告（七職業夥伴自動派工）
 
 # 後端：實連 LLM 跑一場朝會（連不上自動降級 Mock；--mock 強制離線）
 cargo run --bin narrate

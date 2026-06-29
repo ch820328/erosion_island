@@ -1,9 +1,43 @@
-//! 醫師每日自動治療、藥聖每日祝福；中醫診所被動槽位。
+//! 醫師每日自動治療、藥聖每日祝福、手動藥草治療。
 
 use crate::config::GameConfig;
 use crate::models::GameState;
 use crate::rng::Rng;
 use crate::stats::StatAxis;
+
+/// 消耗藥草為指定倖存者回復 HP。
+pub fn manual_herb_heal(
+    state: &mut GameState,
+    config: &GameConfig,
+    agent_id: &str,
+) -> Result<String, String> {
+    let h = &config.healing;
+    if state.inventory.herbs < h.herb_heal_cost {
+        return Err(format!(
+            "藥草不足（需 {:.0}，現有 {:.0}）。",
+            h.herb_heal_cost, state.inventory.herbs
+        ));
+    }
+    let Some(idx) = state
+        .agents
+        .iter()
+        .position(|a| a.id == agent_id && a.alive)
+    else {
+        return Err("找不到該倖存者，或已陣亡。".to_string());
+    };
+    let agent = &mut state.agents[idx];
+    if agent.hp >= agent.max_hp {
+        return Err(format!("{} HP 已滿，無需治療。", agent.name));
+    }
+    state.inventory.herbs -= h.herb_heal_cost;
+    let before = agent.hp;
+    agent.hp = (agent.hp + h.herb_heal_amount).min(agent.max_hp);
+    let gained = agent.hp - before;
+    Ok(format!(
+        "以 {:.0} 藥草治療【{}】，HP +{:.0}（{:.0}/{:.0}）。",
+        h.herb_heal_cost, agent.name, gained, agent.hp, agent.max_hp
+    ))
+}
 
 /// 每日開始：每位醫師依階級隨機治療 1～6 人；回復量看智慧、幸運、生等。
 pub fn apply_doctor_daily_heal(
@@ -181,57 +215,6 @@ fn random_living_index(state: &GameState, rng: &mut Rng) -> Option<usize> {
     Some(candidates[pick])
 }
 
-/// 外科診所每日自動治療：每位醫師消耗 1 藥草、恢復 1 HP（需已建診所）。
-pub fn apply_tcm_daily_heal(state: &mut GameState) -> Option<String> {
-    if state.facilities.tcm_clinics == 0 {
-        return None;
-    }
-    let slots = state.tcm_daily_heal_slots();
-    if slots == 0 {
-        return None;
-    }
-
-    let mut herbs_used = 0.0;
-    let mut hp_healed = 0.0;
-    for _ in 0..slots {
-        if state.inventory.herbs < 1.0 {
-            break;
-        }
-        let Some(idx) = neediest_healable_index(state) else {
-            break;
-        };
-        state.inventory.herbs -= 1.0;
-        herbs_used += 1.0;
-        let agent = &mut state.agents[idx];
-        let before = agent.hp;
-        agent.hp = (agent.hp + 1.0).min(agent.max_hp);
-        hp_healed += agent.hp - before;
-    }
-
-    if herbs_used > 0.0 {
-        Some(format!(
-            "外科診所：消耗 {:.0} 藥草，治療 {:.0} HP",
-            herbs_used, hp_healed
-        ))
-    } else {
-        None
-    }
-}
-
-fn neediest_healable_index(state: &GameState) -> Option<usize> {
-    state
-        .agents
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.alive && a.hp < a.max_hp)
-        .min_by(|(_, a), (_, b)| {
-            let ra = a.hp / a.max_hp;
-            let rb = b.hp / b.max_hp;
-            ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .map(|(i, _)| i)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +248,21 @@ mod tests {
         let msg = apply_doctor_daily_heal(&mut s, &cfg, &mut Rng::new(99));
         assert!(msg.is_some());
         assert!(s.agents[1].hp > before);
+    }
+
+    #[test]
+    fn manual_herb_heal_restores_hp() {
+        let cfg = GameConfig::default();
+        let mut s = GameState::new(
+            vec![Agent::random("a", "傷", Gender::Male, &cfg, &mut Rng::new(1))],
+            &cfg,
+        );
+        s.agents[0].hp = 40.0;
+        s.inventory.herbs = 5.0;
+        let msg = manual_herb_heal(&mut s, &cfg, "a").unwrap();
+        assert!(msg.contains("HP +"));
+        assert!(s.agents[0].hp > 40.0);
+        assert_eq!(s.inventory.herbs, 4.0);
     }
 
     #[test]

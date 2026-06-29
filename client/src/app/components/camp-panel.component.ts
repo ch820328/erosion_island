@@ -2,31 +2,37 @@ import { Component, inject } from '@angular/core';
 import {
   BuildCost,
   CampUpgrades,
-  FACILITY_KINDS,
-  FACILITY_LABEL,
+  FACILITY_BOOST_DEFS,
+  FACILITY_RESOURCE_DEFS,
+  FacilityDef,
   FacilityKind,
-  SHOP_ITEM_DEFS,
+  SHOP_ORB_DEFS,
+  SHOP_STAT_CRYSTAL_DEFS,
   ShopCost,
+  ShopItemDef,
   ShopItemKind,
   floorAmt,
-  jobDisplay,
 } from '../models';
 import { GameService } from '../game.service';
 
 interface FacilityCard {
   kind: FacilityKind;
   label: string;
+  icon: string;
+  hint: string;
   count: number;
   cost: BuildCost;
   shortWood: boolean;
   shortStone: boolean;
   enabled: boolean;
+  isBoost: boolean;
 }
 
 interface ShopCard {
   id: ShopItemKind;
   label: string;
   hint: string;
+  icon: string;
   count: number;
   cost: ShopCost;
   shortFood: boolean;
@@ -44,34 +50,54 @@ interface ShopCard {
 })
 export class CampPanelComponent {
   protected readonly game = inject(GameService);
-  protected readonly jobDisplay = jobDisplay;
-  protected readonly shopItems = SHOP_ITEM_DEFS;
 
-  get facilityCards(): FacilityCard[] {
+  get resourceFacilityCards(): FacilityCard[] {
+    return this.buildFacilityCards(FACILITY_RESOURCE_DEFS, false);
+  }
+
+  get boostFacilityCards(): FacilityCard[] {
+    return this.buildFacilityCards(FACILITY_BOOST_DEFS, true);
+  }
+
+  get orbShopCards(): ShopCard[] {
+    return this.buildShopCards(SHOP_ORB_DEFS);
+  }
+
+  get crystalShopCards(): ShopCard[] {
+    return this.buildShopCards(SHOP_STAT_CRYSTAL_DEFS);
+  }
+
+  private buildFacilityCards(
+    defs: readonly FacilityDef[],
+    isBoost: boolean,
+  ): FacilityCard[] {
     const res = this.game.resources();
     const wood = floorAmt(res.wood);
     const stone = floorAmt(res.stone);
-    const buildable = this.game.facilityBuildable();
     const costs = this.game.facilityCosts();
+    const buildable = this.game.facilityBuildable();
 
-    return FACILITY_KINDS.map((kind) => {
-      const cost = costs[kind];
+    return defs.map((def) => {
+      const cost = costs[def.kind];
       const shortWood = wood < cost.wood;
       const shortStone = stone < cost.stone;
-      const canBuild = buildable[kind];
+      const canBuild = buildable[def.kind];
       return {
-        kind,
-        label: FACILITY_LABEL[kind],
-        count: this.facilityCount(kind),
+        kind: def.kind,
+        label: def.label,
+        icon: def.icon,
+        hint: def.hint,
+        count: this.facilityCount(def),
         cost,
         shortWood,
         shortStone,
-        enabled: canBuild && !shortWood && !shortStone,
+        enabled: canBuild && !shortWood && !shortStone && !this.game.gameOver(),
+        isBoost,
       };
     });
   }
 
-  get shopCards(): ShopCard[] {
+  private buildShopCards(defs: readonly ShopItemDef[]): ShopCard[] {
     const res = this.game.resources();
     const inv = this.game.inventory();
     const food = floorAmt(res.food);
@@ -82,7 +108,7 @@ export class CampPanelComponent {
     const costs = this.game.shopCosts();
     const upgrades = this.game.campUpgrades();
 
-    return SHOP_ITEM_DEFS.map((def) => {
+    return defs.map((def) => {
       const cost = costs[def.id];
       const shortFood = food < cost.food;
       const shortWater = water < cost.water;
@@ -100,6 +126,7 @@ export class CampPanelComponent {
         id: def.id,
         label: def.label,
         hint: def.hint,
+        icon: def.icon,
         count: upgrades[def.upgradeKey],
         cost,
         shortFood,
@@ -112,24 +139,36 @@ export class CampPanelComponent {
     });
   }
 
-  facilityCount(kind: FacilityKind): number {
+  facilityCount(def: FacilityDef): number {
     const f = this.game.facilities();
-    switch (kind) {
-      case 'reservoir':
-        return f.reservoirs;
-      case 'mine_shaft':
-        return this.game.mineShafts().length;
-      case 'sawmill':
-        return f.sawmills;
-      case 'farm':
-        return f.farms;
-      case 'greenhouse':
-        return f.greenhouses;
-      case 'tcm_clinic':
-        return f.tcm_clinics;
-      case 'game_room':
-        return f.game_rooms;
+    if (def.countKey === 'mine_shafts') {
+      return this.game.mineShafts().length;
     }
+    return Number(f[def.countKey] ?? 0);
+  }
+
+  facilityTooltip(card: FacilityCard): string {
+    const c = card.cost;
+    const owned =
+      card.count > 0
+        ? card.isBoost
+          ? `\n強化 Lv.${card.count}（+${card.count * 5}%）`
+          : `\n已建 ×${card.count}`
+        : '';
+    return `${card.label}：${card.hint}\n需要 木 ${c.wood} · 石 ${c.stone}${owned}`;
+  }
+
+  shopTooltip(card: ShopCard): string {
+    const c = card.cost;
+    const parts = [
+      `糧 ${c.food}`,
+      `水 ${c.water}`,
+      `木 ${c.wood}`,
+      `石 ${c.stone}`,
+      `藥 ${c.herbs}`,
+    ];
+    const owned = card.count > 0 ? `\n已購 ×${card.count}` : '';
+    return `${card.label}：${card.hint}\n需要 ${parts.join(' · ')}${owned}`;
   }
 
   build(kind: FacilityKind): void {

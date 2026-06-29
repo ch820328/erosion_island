@@ -157,9 +157,7 @@ impl PlayerAction {
             (PlayerAction::DrawWater, ProfessionGrade::Basic) => "引水",
             (PlayerAction::DrawWater, ProfessionGrade::Advanced) => "引渠",
             (PlayerAction::DrawWater, ProfessionGrade::Legend) => "引源",
-            (PlayerAction::Build, ProfessionGrade::Basic) => "修繕",
-            (PlayerAction::Build, ProfessionGrade::Advanced) => "建造",
-            (PlayerAction::Build, ProfessionGrade::Legend) => "營建",
+            (PlayerAction::Build, _) => "修繕勞動",
             (PlayerAction::Explore, ProfessionGrade::Basic) => "探索",
             (PlayerAction::Explore, ProfessionGrade::Advanced) => "深入探索",
             (PlayerAction::Explore, ProfessionGrade::Legend) => "秘境踏查",
@@ -214,7 +212,7 @@ pub struct Agent {
     /// 玩家操控的主角：開局無職業，顯示為「主角」。
     #[serde(default)]
     pub is_protagonist: bool,
-    #[serde(skip)]
+    #[serde(default)]
     pub memory: MemoryLog,
 }
 
@@ -528,7 +526,11 @@ impl Agent {
 }
 
 /// 前端快照：附帶可執行工作與分級按鈕文案。
-pub fn agent_client_value(agent: &Agent) -> serde_json::Value {
+pub fn agent_client_value(
+    agent: &Agent,
+    state: &GameState,
+    config: &GameConfig,
+) -> serde_json::Value {
     let mut v = serde_json::to_value(agent).expect("agent json");
     let Some(obj) = v.as_object_mut() else {
         return v;
@@ -558,6 +560,12 @@ pub fn agent_client_value(agent: &Agent) -> serde_json::Value {
         obj.insert(
             "counterpart_action".into(),
             serde_json::Value::String(cp.api_key().into()),
+        );
+    }
+    if let Some(preview) = crate::resources::work_output_preview(state, config, agent) {
+        obj.insert(
+            "work_output_preview".into(),
+            serde_json::to_value(preview).expect("work_output_preview"),
         );
     }
     v
@@ -682,10 +690,17 @@ pub struct Facilities {
     pub reservoirs: u32,
     pub sawmills: u32,
     pub greenhouses: u32,
+    /// 糧食產出強化等級（每級 +5%，最終乘法）。
     #[serde(default)]
-    pub tcm_clinics: u32,
+    pub food_boosts: u32,
     #[serde(default)]
-    pub game_rooms: u32,
+    pub water_boosts: u32,
+    #[serde(default)]
+    pub wood_boosts: u32,
+    #[serde(default)]
+    pub stone_boosts: u32,
+    #[serde(default)]
+    pub herb_boosts: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -726,18 +741,11 @@ pub struct ResourcePassiveLine {
     pub facility: f64,
     pub direct: f64,
     pub bonus_pct: f64,
+    #[serde(default)]
+    pub boost_pct: f64,
     pub total: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profession: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TcmPassiveLine {
-    pub clinics: u32,
-    pub doctors: u32,
-    pub daily_slots: u32,
-    pub herb_per_hp: f64,
-    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -747,7 +755,6 @@ pub struct PassiveBreakdown {
     pub wood: ResourcePassiveLine,
     pub stone: ResourcePassiveLine,
     pub herbs: ResourcePassiveLine,
-    pub tcm: TcmPassiveLine,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -846,6 +853,18 @@ impl GameState {
         self.companion_count() < max as usize
     }
 
+    /// 該職業線存活人數（含主角）。
+    pub fn alive_count_on_line(&self, line: BaseLine) -> usize {
+        self.agents
+            .iter()
+            .filter(|a| a.alive && a.job.line == Some(line))
+            .count()
+    }
+
+    pub fn profession_line_has_room(&self, line: BaseLine, max: u8) -> bool {
+        self.alive_count_on_line(line) < max as usize
+    }
+
     pub fn disaster_index_for_day(&self, day: i64) -> Option<usize> {
         self.schedule.iter().position(|p| p.disaster_day == day)
     }
@@ -874,16 +893,30 @@ impl GameState {
             .max()
     }
 
-    /// 設施被動產出乘數（農田↔農民、水庫↔水源…）。
-    pub fn profession_facility_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
-        match self.max_job_tier_among_line(line) {
-            Some(t) => 1.0 + config.profession.facility_bonus_pct(t) / 100.0,
-            None => 1.0,
+    /// 對口職業全員產量加成總和（1 + Σ 各員 tier/grade 加成）。
+    pub fn profession_line_bonus_sum(&self, config: &GameConfig, line: BaseLine) -> f64 {
+        let mut sum = 0.0;
+        for a in self.agents.iter().filter(|a| a.alive && a.job.line == Some(line)) {
+            let tier = a.job.tier as f64;
+            let grade = a.job.grade as f64;
+            sum += config.profession.tier_output_bonus_per_level * (tier + 1.0 + grade * 2.0);
         }
+        1.0 + sum
     }
 
-    pub fn profession_multiplier(&self, config: &GameConfig, line: BaseLine) -> f64 {
-        self.profession_facility_multiplier(config, line)
+    /// 資源強化設施乘數（每級 +facility_bonus_pct_per_tier%）。
+    pub fn resource_boost_multiplier(&self, config: &GameConfig, boost_level: u32) -> f64 {
+        1.0 + boost_level as f64 * config.profession.facility_bonus_pct_per_tier / 100.0
+    }
+
+    pub fn resource_output_multiplier(
+        &self,
+        config: &GameConfig,
+        line: BaseLine,
+        boost_level: u32,
+    ) -> f64 {
+        self.profession_line_bonus_sum(config, line)
+            * self.resource_boost_multiplier(config, boost_level)
     }
 
     pub fn profession_bonus_label(&self, line: BaseLine) -> Option<String> {
@@ -906,14 +939,17 @@ impl GameState {
         facility: f64,
         direct: f64,
         line: BaseLine,
+        boost_level: u32,
     ) -> ResourcePassiveLine {
         let base = facility + direct;
-        let mul = self.profession_multiplier(config, line);
+        let prof_mul = self.profession_line_bonus_sum(config, line);
+        let boost_mul = self.resource_boost_multiplier(config, boost_level);
         ResourcePassiveLine {
             facility,
             direct,
-            bonus_pct: ((mul - 1.0) * 100.0).round(),
-            total: base * mul,
+            bonus_pct: ((prof_mul - 1.0) * 100.0).round(),
+            boost_pct: ((boost_mul - 1.0) * 100.0).round(),
+            total: base * prof_mul * boost_mul,
             profession: self.profession_bonus_label(line),
         }
     }
@@ -921,55 +957,43 @@ impl GameState {
     pub fn passive_breakdown(&self, config: &GameConfig) -> PassiveBreakdown {
         let e = &config.economy;
         let f = &self.facilities;
-        let doctors = self.alive_doctors();
-        let clinics = f.tcm_clinics;
         PassiveBreakdown {
             food: self.resource_passive_line(
                 config,
                 f.farms as f64 * e.passive_food_per_farm,
                 0.0,
                 BaseLine::Farmer,
+                f.food_boosts,
             ),
             water: self.resource_passive_line(
                 config,
                 f.reservoirs as f64 * e.passive_water_per_reservoir,
                 self.exploration.rivers_unlocked as f64 * e.passive_water_per_river,
                 BaseLine::Water,
+                f.water_boosts,
             ),
             wood: self.resource_passive_line(
                 config,
                 f.sawmills as f64 * e.passive_wood_per_sawmill,
                 0.0,
                 BaseLine::Lumberjack,
+                f.wood_boosts,
             ),
             stone: self.resource_passive_line(
                 config,
                 self.mine_shafts.len() as f64 * e.passive_stone_per_mine_shaft,
                 0.0,
                 BaseLine::Miner,
+                f.stone_boosts,
             ),
-            herbs: ResourcePassiveLine {
-                facility: f.greenhouses as f64 * e.passive_herbs_per_greenhouse,
-                direct: 0.0,
-                bonus_pct: 0.0,
-                total: f.greenhouses as f64 * e.passive_herbs_per_greenhouse,
-                profession: None,
-            },
-            tcm: TcmPassiveLine {
-                clinics,
-                doctors,
-                daily_slots: if clinics > 0 { doctors } else { 0 },
-                herb_per_hp: 1.0,
-                enabled: clinics > 0 && doctors > 0,
-            },
+            herbs: self.resource_passive_line(
+                config,
+                f.greenhouses as f64 * e.passive_herbs_per_greenhouse,
+                0.0,
+                BaseLine::Medical,
+                f.herb_boosts,
+            ),
         }
-    }
-
-    pub fn tcm_daily_heal_slots(&self) -> u32 {
-        if self.facilities.tcm_clinics == 0 {
-            return 0;
-        }
-        self.alive_doctors()
     }
 
     pub fn medical_skill_max(&self) -> u32 {
@@ -1008,11 +1032,11 @@ impl GameState {
     }
 
     pub fn passive_herb_rate(&self, config: &GameConfig) -> f64 {
-        self.facilities.greenhouses as f64 * config.economy.passive_herbs_per_greenhouse
+        self.passive_breakdown(config).herbs.total
     }
 
     pub fn daily_herb_delta(&self, config: &GameConfig) -> f64 {
-        self.passive_herb_rate(config) - self.tcm_daily_heal_slots() as f64
+        self.passive_herb_rate(config)
     }
 }
 

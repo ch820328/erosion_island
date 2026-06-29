@@ -74,6 +74,41 @@ export interface Agent {
   worked_today?: boolean;
   rested_today?: boolean;
   heals_used_today?: number;
+  /** 後端計算：對口工作名稱與單次 SP 產量區間。 */
+  work_output_preview?: WorkOutputPreview;
+}
+
+export interface WorkOutputPreview {
+  actionLabel: string;
+  resource: string;
+  min: number;
+  max: number;
+  note?: string;
+}
+
+export function formatWorkOutputRange(p: WorkOutputPreview): string {
+  if (p.min <= 0 && p.max <= 0) {
+    return `${p.resource}（目前無產出）`;
+  }
+  if (p.min === p.max) {
+    return `${p.resource} +${p.min}／次 SP`;
+  }
+  return `${p.resource} +${p.min}～+${p.max}／次 SP`;
+}
+
+function normalizeWorkOutputPreview(raw: unknown): WorkOutputPreview | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const actionLabel = String(o['actionLabel'] ?? o['action_label'] ?? '');
+  const resource = String(o['resource'] ?? '');
+  if (!actionLabel || !resource) return undefined;
+  return {
+    actionLabel,
+    resource,
+    min: Number(o['min'] ?? 0),
+    max: Number(o['max'] ?? 0),
+    note: o['note'] != null ? String(o['note']) : undefined,
+  };
 }
 
 export interface Fortification {
@@ -117,8 +152,11 @@ export interface Facilities {
   reservoirs: number;
   sawmills: number;
   greenhouses: number;
-  tcm_clinics: number;
-  game_rooms: number;
+  food_boosts?: number;
+  water_boosts?: number;
+  wood_boosts?: number;
+  stone_boosts?: number;
+  herb_boosts?: number;
 }
 
 export interface CampUpgrades {
@@ -152,16 +190,9 @@ export interface ResourcePassiveLine {
   facility: number;
   direct: number;
   bonus_pct: number;
+  boost_pct?: number;
   total: number;
   profession?: string | null;
-}
-
-export interface TcmPassiveLine {
-  clinics: number;
-  doctors: number;
-  daily_slots: number;
-  herb_per_hp: number;
-  enabled: boolean;
 }
 
 export interface PassiveBreakdown {
@@ -170,7 +201,6 @@ export interface PassiveBreakdown {
   wood: ResourcePassiveLine;
   stone: ResourcePassiveLine;
   herbs: ResourcePassiveLine;
-  tcm: TcmPassiveLine;
 }
 
 /** 每日淨變化（被動產出 − 消耗），供 UI 日收支欄顯示。 */
@@ -212,6 +242,8 @@ export interface ProfessionRules {
   spawnNone: number;
   spawnTier0: number;
   spawnTierHigh: number;
+  /** 名額滿時無職業者野外悟職成功率 */
+  selfDiscoverChance: number;
   /** @deprecated 悟職業已併入野外遭遇 */
   jobDiscoveryChance?: number;
   gradeUpChancePerTier: number;
@@ -233,6 +265,7 @@ export const DEFAULT_PROFESSION_RULES: ProfessionRules = {
   spawnNone: 0.9,
   spawnTier0: 0.09,
   spawnTierHigh: 0.01,
+  selfDiscoverChance: 0.05,
   gradeUpChancePerTier: 0.0001,
   tierUpChancePerTier: 0.001,
   gradeUpChance: 0.0001,
@@ -240,17 +273,24 @@ export const DEFAULT_PROFESSION_RULES: ProfessionRules = {
   tierBaseChance: 0.0001,
   tierChancePer10Actions: 0.0001,
   tierPityCount: 500,
-  tierPityCounts: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
-  gradePityCounts: [3000, 10000],
+  tierPityCounts: [500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000],
+  gradePityCounts: [15000, 50000],
   maxTier: 10,
   protagonistMaxGrade: 4,
 };
+
+export interface SaveMeta {
+  autoSave: boolean;
+  restored?: boolean;
+  path?: string;
+}
 
 export interface Snapshot {
   currentDay: number;
   totalDays: number;
   loopIndex: number;
   gameOver?: boolean;
+  saveMeta?: SaveMeta;
   livingCount: number;
   maxSurvivors?: number;
   statCap?: number;
@@ -265,6 +305,8 @@ export interface Snapshot {
   passiveBreakdown?: PassiveBreakdown;
   dailyDelta?: DailyDelta;
   dailyHerbDelta?: number;
+  herbHealCost?: number;
+  herbHealAmount?: number;
   facilityCosts?: FacilityCosts;
   facilityBuildable?: FacilityBuildable;
   shopCosts?: ShopCosts;
@@ -324,13 +366,16 @@ export const WEATHER_DESC: Record<WeatherKind, string> = {
 };
 
 export type FacilityKind =
-  | 'reservoir'
-  | 'mine_shaft'
-  | 'sawmill'
   | 'farm'
+  | 'reservoir'
+  | 'sawmill'
+  | 'mine_shaft'
   | 'greenhouse'
-  | 'tcm_clinic'
-  | 'game_room';
+  | 'food_boost'
+  | 'water_boost'
+  | 'wood_boost'
+  | 'stone_boost'
+  | 'herb_boost';
 
 export type ShopItemKind =
   | 'meditation_orb'
@@ -410,31 +455,104 @@ export function campItemCount(inv: Inventory, item: CampItem): number {
 export const ACTION_LABEL: Record<PlayerAction, string> = {
   gather: '採集',
   chop_wood: '伐木',
-  build: '修繕',
+  build: '修繕勞動',
   explore: '探索',
   mine: '挖礦',
   draw_water: '引水',
   herbalism: '採藥',
 };
 
-export const FACILITY_LABEL: Record<FacilityKind, string> = {
-  reservoir: '水庫',
-  mine_shaft: '礦井',
-  sawmill: '伐木機',
-  farm: '農田',
-  greenhouse: '培養間',
-  tcm_clinic: '外科診所',
-  game_room: '精神科診所',
-};
+export interface FacilityDef {
+  kind: FacilityKind;
+  label: string;
+  icon: string;
+  hint: string;
+  countKey: keyof Facilities | 'mine_shafts';
+}
+
+export const FACILITY_RESOURCE_DEFS: readonly FacilityDef[] = [
+  {
+    kind: 'farm',
+    label: '農田',
+    icon: '🌾',
+    hint: '每日被動產糧',
+    countKey: 'farms',
+  },
+  {
+    kind: 'reservoir',
+    label: '水庫',
+    icon: '💧',
+    hint: '每日被動產水（需探索河流）',
+    countKey: 'reservoirs',
+  },
+  {
+    kind: 'sawmill',
+    label: '伐木機',
+    icon: '🪓',
+    hint: '每日被動產木',
+    countKey: 'sawmills',
+  },
+  {
+    kind: 'mine_shaft',
+    label: '礦井',
+    icon: '⛏',
+    hint: '每日被動產石（需探索礦坑）',
+    countKey: 'mine_shafts',
+  },
+  {
+    kind: 'greenhouse',
+    label: '培養間',
+    icon: '🌿',
+    hint: '每日被動產藥',
+    countKey: 'greenhouses',
+  },
+];
+
+export const FACILITY_BOOST_DEFS: readonly FacilityDef[] = [
+  {
+    kind: 'food_boost',
+    label: '糧食強化',
+    icon: '🌾',
+    hint: '糧食產出每級 +5%（最終乘法）',
+    countKey: 'food_boosts',
+  },
+  {
+    kind: 'water_boost',
+    label: '水源強化',
+    icon: '💧',
+    hint: '水源產出每級 +5%（最終乘法）',
+    countKey: 'water_boosts',
+  },
+  {
+    kind: 'wood_boost',
+    label: '木材強化',
+    icon: '🪓',
+    hint: '木材產出每級 +5%（最終乘法）',
+    countKey: 'wood_boosts',
+  },
+  {
+    kind: 'stone_boost',
+    label: '石材強化',
+    icon: '⛏',
+    hint: '石材產出每級 +5%（最終乘法）',
+    countKey: 'stone_boosts',
+  },
+  {
+    kind: 'herb_boost',
+    label: '藥草強化',
+    icon: '🌿',
+    hint: '藥草產出每級 +5%（最終乘法）',
+    countKey: 'herb_boosts',
+  },
+];
+
+export const FACILITY_LABEL: Record<FacilityKind, string> = Object.fromEntries(
+  [...FACILITY_RESOURCE_DEFS, ...FACILITY_BOOST_DEFS].map((d) => [d.kind, d.label]),
+) as Record<FacilityKind, string>;
 
 export const FACILITY_KINDS: FacilityKind[] = [
-  'reservoir',
-  'mine_shaft',
-  'sawmill',
-  'farm',
-  'greenhouse',
-  'tcm_clinic',
-  'game_room',
+  ...FACILITY_RESOURCE_DEFS.map((d) => d.kind),
+  ...FACILITY_BOOST_DEFS.map((d) => d.kind),
 ];
 
 export interface ShopCost {
@@ -451,6 +569,7 @@ export interface ShopItemDef {
   id: ShopItemKind;
   label: string;
   hint: string;
+  icon: string;
   upgradeKey: keyof CampUpgrades;
 }
 
@@ -459,51 +578,62 @@ export const SHOP_ITEM_DEFS: readonly ShopItemDef[] = [
     id: 'meditation_orb',
     label: '冥想球',
     hint: '全隊 SP 上限+3、每日 SP+1',
+    icon: '🔮',
     upgradeKey: 'meditation_orbs',
   },
   {
     id: 'recovery_orb',
     label: '回復球',
     hint: '全隊 HP 上限+10、每日 HP+5',
+    icon: '💚',
     upgradeKey: 'recovery_orbs',
   },
   {
     id: 'stability_orb',
     label: '安定球',
     hint: '每日全隊精神+5（每顆累加，無上限提升）',
+    icon: '🧘',
     upgradeKey: 'stability_orbs',
   },
   {
     id: 'str_crystal',
     label: '力量水晶',
-    hint: '全隊力量+1',
+    hint: '全隊力量+1（含上限）',
+    icon: '💪',
     upgradeKey: 'str_crystals',
   },
   {
     id: 'agi_crystal',
     label: '敏捷水晶',
-    hint: '全隊敏捷+1',
+    hint: '全隊敏捷+1（含上限）',
+    icon: '💨',
     upgradeKey: 'agi_crystals',
   },
   {
     id: 'wis_crystal',
     label: '智慧水晶',
-    hint: '全隊智慧+1',
+    hint: '全隊智慧+1（含上限）',
+    icon: '📜',
     upgradeKey: 'wis_crystals',
   },
   {
     id: 'sta_crystal',
     label: '耐力水晶',
-    hint: '全隊耐力+1',
+    hint: '全隊耐力+1（含上限）',
+    icon: '🛡',
     upgradeKey: 'sta_crystals',
   },
   {
     id: 'luk_crystal',
     label: '幸運水晶',
-    hint: '全隊幸運+1',
+    hint: '全隊幸運+1（含上限）',
+    icon: '🍀',
     upgradeKey: 'luk_crystals',
   },
 ];
+
+export const SHOP_ORB_DEFS: readonly ShopItemDef[] = SHOP_ITEM_DEFS.slice(0, 3);
+export const SHOP_STAT_CRYSTAL_DEFS: readonly ShopItemDef[] = SHOP_ITEM_DEFS.slice(3);
 
 export const SHOP_ITEM_KINDS: ShopItemKind[] = SHOP_ITEM_DEFS.map((d) => d.id);
 
@@ -546,13 +676,16 @@ export type FacilityBuildable = Record<FacilityKind, boolean>;
 export const DEFAULT_BUILD_COST: BuildCost = { wood: 0, stone: 0 };
 
 export const DEFAULT_FACILITY_COSTS: FacilityCosts = {
-  reservoir: { wood: 12, stone: 3 },
-  mine_shaft: { wood: 6, stone: 9 },
-  sawmill: { wood: 15, stone: 0 },
   farm: { wood: 10, stone: 5 },
+  reservoir: { wood: 12, stone: 3 },
+  sawmill: { wood: 15, stone: 0 },
+  mine_shaft: { wood: 6, stone: 9 },
   greenhouse: { wood: 10, stone: 5 },
-  tcm_clinic: { wood: 8, stone: 7 },
-  game_room: { wood: 8, stone: 7 },
+  food_boost: { wood: 8, stone: 7 },
+  water_boost: { wood: 8, stone: 7 },
+  wood_boost: { wood: 8, stone: 7 },
+  stone_boost: { wood: 8, stone: 7 },
+  herb_boost: { wood: 8, stone: 7 },
 };
 
 export interface CommandResult {
@@ -566,6 +699,8 @@ export interface CommandResult {
   /** 升等當下職業階 0～10，光暈強度。 */
   gradeUpTier?: number;
   job_discovered?: string;
+  /** 行動完成當下職業標籤（日誌名稱右側）。 */
+  speakerJob?: string;
 }
 
 export interface DayReport {
@@ -585,6 +720,8 @@ export interface DayReport {
 export interface ChatMessage {
   id?: string;
   name: string;
+  /** 名稱右側顯示的職業（如 0階農民）。 */
+  jobLabel?: string;
   text: string;
   streaming?: boolean;
   /** 整行醒目播報（天災／火山／日結）。 */
@@ -787,6 +924,38 @@ export function gradeUpDisplayChance(tier: number, rules: ProfessionRules): numb
   return t * rules.gradeUpChancePerTier;
 }
 
+/** 保底門檻：index = 當前 tier/grade，更高沿用末項。 */
+export function pityThreshold(counts: number[], index: number): number {
+  if (!counts.length) return Number.POSITIVE_INFINITY;
+  const i = Math.max(0, Math.min(Math.floor(index), counts.length - 1));
+  return counts[i] ?? counts[counts.length - 1];
+}
+
+export function tierPityThreshold(rules: ProfessionRules, tier: number): number {
+  if (tier >= rules.maxTier) return Number.POSITIVE_INFINITY;
+  return pityThreshold(rules.tierPityCounts, tier);
+}
+
+export function gradePityThreshold(
+  rules: ProfessionRules,
+  grade: number,
+  protagonist: boolean,
+): number {
+  const max = protagonist ? rules.protagonistMaxGrade : 2;
+  if (grade >= max) return Number.POSITIVE_INFINITY;
+  return pityThreshold(rules.gradePityCounts, grade);
+}
+
+export function pityProgressLabel(current: number, threshold: number): string {
+  if (!Number.isFinite(threshold)) return '已滿';
+  return `${Math.max(0, Math.floor(current))} / ${threshold}`;
+}
+
+export interface AutoExecuteContext {
+  fortCurrent: number;
+  fortMax: number;
+}
+
 /** @deprecated 使用 gradeUpDisplayChance(agent.job.tier, rules) */
 export function gradeUpChance(rules: ProfessionRules): number {
   return rules.gradeUpChancePerTier;
@@ -957,8 +1126,11 @@ export function cardGlobalActions(agent: Agent): PlayerAction[] {
   return ['explore'];
 }
 
-/** 智能執行：依職業自動選對口工作；無職業則探索。 */
-export function autoExecuteAction(agent: Agent): PlayerAction | null {
+/** 智能執行：依職業自動選對口工作；無職業則探索。工滿時學徒改探索。 */
+export function autoExecuteAction(
+  agent: Agent,
+  ctx?: AutoExecuteContext,
+): PlayerAction | null {
   if (!agent.alive) return null;
 
   if (agent.mental_state === 'broken' || agent.mental_state === 'paranoid') {
@@ -976,6 +1148,17 @@ export function autoExecuteAction(agent: Agent): PlayerAction | null {
 
   const cp = agent.counterpart_action;
   if (cp && canDoAction(agent, cp)) {
+    if (
+      cp === 'build' &&
+      ctx &&
+      ctx.fortCurrent >= ctx.fortMax &&
+      canExplore(agent)
+    ) {
+      return 'explore';
+    }
+    if (cp === 'build' && ctx && ctx.fortCurrent >= ctx.fortMax) {
+      return null;
+    }
     return cp;
   }
 
@@ -985,17 +1168,18 @@ export function autoExecuteAction(agent: Agent): PlayerAction | null {
   return canExplore(agent) ? 'explore' : null;
 }
 
-export function canAutoExecute(agent: Agent): boolean {
-  return autoExecuteAction(agent) !== null;
+export function canAutoExecute(agent: Agent, ctx?: AutoExecuteContext): boolean {
+  return autoExecuteAction(agent, ctx) !== null;
 }
 
 /** 自動執行佇列：每人一次指令（後端會耗盡 SP）；有職業做對口工作，無職業則探索。 */
 export function buildExecuteAllTasks(
   agents: Agent[],
+  ctx?: AutoExecuteContext,
 ): { id: string; action: PlayerAction }[] {
   const tasks: { id: string; action: PlayerAction }[] = [];
   for (const a of agents) {
-    const action = autoExecuteAction(a);
+    const action = autoExecuteAction(a, ctx);
     if (!action) continue;
     tasks.push({ id: a.id, action });
   }
@@ -1054,6 +1238,7 @@ export function normalizeAgent(raw: Record<string, unknown>): Agent {
     worked_today: Boolean(raw['worked_today'] ?? false),
     rested_today: Boolean(raw['rested_today'] ?? false),
     heals_used_today: Number(raw['heals_used_today'] ?? 0),
+    work_output_preview: normalizeWorkOutputPreview(raw['work_output_preview']),
   };
 }
 
@@ -1102,8 +1287,11 @@ function normalizeFacilityCosts(raw: unknown): FacilityCosts {
     sawmill: pick('sawmill'),
     farm: pick('farm'),
     greenhouse: pick('greenhouse'),
-    tcm_clinic: pick('tcm_clinic'),
-    game_room: pick('game_room'),
+    food_boost: pick('food_boost'),
+    water_boost: pick('water_boost'),
+    wood_boost: pick('wood_boost'),
+    stone_boost: pick('stone_boost'),
+    herb_boost: pick('herb_boost'),
   };
 }
 
@@ -1155,8 +1343,11 @@ function normalizeFacilityBuildable(raw: unknown): FacilityBuildable {
     sawmill: pick('sawmill', true),
     farm: pick('farm', true),
     greenhouse: pick('greenhouse', true),
-    tcm_clinic: pick('tcm_clinic', false),
-    game_room: pick('game_room', false),
+    food_boost: pick('food_boost', true),
+    water_boost: pick('water_boost', true),
+    wood_boost: pick('wood_boost', true),
+    stone_boost: pick('stone_boost', true),
+    herb_boost: pick('herb_boost', true),
   };
 }
 
@@ -1166,6 +1357,7 @@ function normalizeResourcePassiveLine(raw: unknown): ResourcePassiveLine {
     facility: floorAmt(Number(r['facility'] ?? 0)),
     direct: floorAmt(Number(r['direct'] ?? 0)),
     bonus_pct: floorAmt(Number(r['bonus_pct'] ?? 0)),
+    boost_pct: floorAmt(Number(r['boost_pct'] ?? 0)),
     total: floorAmt(Number(r['total'] ?? 0)),
     profession: (r['profession'] as string | null | undefined) ?? null,
   };
@@ -1173,20 +1365,12 @@ function normalizeResourcePassiveLine(raw: unknown): ResourcePassiveLine {
 
 function normalizePassiveBreakdown(raw: unknown): PassiveBreakdown {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const tcm = (r['tcm'] ?? {}) as Record<string, unknown>;
   return {
     food: normalizeResourcePassiveLine(r['food']),
     water: normalizeResourcePassiveLine(r['water']),
     wood: normalizeResourcePassiveLine(r['wood']),
     stone: normalizeResourcePassiveLine(r['stone']),
     herbs: normalizeResourcePassiveLine(r['herbs']),
-    tcm: {
-      clinics: Number(tcm['clinics'] ?? 0),
-      doctors: Number(tcm['doctors'] ?? 0),
-      daily_slots: Number(tcm['daily_slots'] ?? 0),
-      herb_per_hp: Number(tcm['herb_per_hp'] ?? 1),
-      enabled: Boolean(tcm['enabled']),
-    },
   };
 }
 
@@ -1197,6 +1381,9 @@ function normalizeProfessionRules(raw: unknown): ProfessionRules {
     spawnTier0: Number(r['spawnTier0'] ?? DEFAULT_PROFESSION_RULES.spawnTier0),
     spawnTierHigh: Number(
       r['spawnTierHigh'] ?? DEFAULT_PROFESSION_RULES.spawnTierHigh,
+    ),
+    selfDiscoverChance: Number(
+      r['selfDiscoverChance'] ?? DEFAULT_PROFESSION_RULES.selfDiscoverChance,
     ),
     jobDiscoveryChance: Number(r['jobDiscoveryChance'] ?? 0),
     gradeUpChancePerTier: Number(
@@ -1269,12 +1456,11 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
       reservoirs: Number((raw.facilities as Facilities | undefined)?.reservoirs ?? 0),
       sawmills: Number((raw.facilities as Facilities | undefined)?.sawmills ?? 0),
       greenhouses: Number((raw.facilities as Facilities | undefined)?.greenhouses ?? 0),
-      tcm_clinics: Number(
-        (raw.facilities as Facilities | undefined)?.tcm_clinics ?? 0,
-      ),
-      game_rooms: Number(
-        (raw.facilities as Facilities | undefined)?.game_rooms ?? 0,
-      ),
+      food_boosts: Number((raw.facilities as Facilities | undefined)?.food_boosts ?? 0),
+      water_boosts: Number((raw.facilities as Facilities | undefined)?.water_boosts ?? 0),
+      wood_boosts: Number((raw.facilities as Facilities | undefined)?.wood_boosts ?? 0),
+      stone_boosts: Number((raw.facilities as Facilities | undefined)?.stone_boosts ?? 0),
+      herb_boosts: Number((raw.facilities as Facilities | undefined)?.herb_boosts ?? 0),
     },
     campUpgrades: normalizeCampUpgrades(raw['campUpgrades']),
     mineShafts: raw.mineShafts ?? [],
@@ -1287,6 +1473,8 @@ export function normalizeSnapshot(raw: Snapshot & Record<string, unknown>): Snap
       (raw.dailyDelta ?? raw.passiveRates) as Record<string, unknown> | undefined,
     ),
     dailyHerbDelta: floorAmt(Number(raw['dailyHerbDelta'] ?? 0)),
+    herbHealCost: Number(raw['herbHealCost'] ?? 1),
+    herbHealAmount: Number(raw['herbHealAmount'] ?? 25),
     facilityCosts: normalizeFacilityCosts(raw['facilityCosts']),
     facilityBuildable: normalizeFacilityBuildable(raw['facilityBuildable']),
     shopCosts: normalizeShopCosts(raw['shopCosts']),

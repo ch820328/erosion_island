@@ -82,6 +82,22 @@
 
 .who {
   color: #c8553d;
+  white-space: nowrap;
+}
+
+.who-name {
+  font-weight: 600;
+}
+
+.who-job {
+  margin-left: 2px;
+  color: #94a3b8;
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.who-colon {
+  margin-left: 1px;
 }
 
 .text {

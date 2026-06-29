@@ -1,5 +1,11 @@
 //! CLI 模擬：連續推進 365 天，驗證天災如期爆發、Loop 正確重置並扣減能力。
+//!
+//! ```bash
+//! cargo run --bin sim -- --seed 42
+//! cargo run --bin sim -- --batch 100    # 批量平衡報告（夥伴自動派工）
+//! ```
 
+use erosion_island::balance_sim::{format_balance_report, run_balance_batch};
 use erosion_island::config::GameConfig;
 use erosion_island::game::GameLoop;
 use erosion_island::models::Agent;
@@ -9,10 +15,17 @@ fn starting_cast() -> Vec<Agent> {
     vec![Agent::protagonist(&cfg)]
 }
 
-fn parse_args() -> (u32, i64) {
+struct Args {
+    seed: u32,
+    loops: i64,
+    batch: Option<u32>,
+}
+
+fn parse_args() -> Args {
     let args: Vec<String> = std::env::args().collect();
     let mut seed: u32 = 42;
     let mut loops: i64 = 1;
+    let mut batch: Option<u32> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -28,14 +41,21 @@ fn parse_args() -> (u32, i64) {
                 }
                 i += 2;
             }
+            "--batch" => {
+                let v = args
+                    .get(i + 1)
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(100);
+                batch = Some(v);
+                i += 2;
+            }
             _ => i += 1,
         }
     }
-    (seed, loops)
+    Args { seed, loops, batch }
 }
 
-fn main() {
-    let (seed, loops) = parse_args();
+fn run_single(seed: u32, loops: i64) {
     let cfg = GameConfig::default();
     let mut game = GameLoop::new(starting_cast(), cfg.clone(), seed);
 
@@ -105,4 +125,15 @@ fn main() {
             );
         }
     }
+}
+
+fn main() {
+    let args = parse_args();
+    if let Some(n) = args.batch {
+        let cfg = GameConfig::default();
+        let report = run_balance_batch(n, &cfg);
+        print!("{}", format_balance_report(&report));
+        return;
+    }
+    run_single(args.seed, args.loops);
 }

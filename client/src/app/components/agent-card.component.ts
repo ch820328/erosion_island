@@ -8,6 +8,7 @@ import {
   PROTAGONIST_WORK_ACTIONS,
   actionLabelFor,
   agentCanBenefitFromItem,
+  agentJobLine,
   campItemCount,
   canDoAction,
   floorAmt,
@@ -56,50 +57,6 @@ export class AgentCardComponent implements OnChanges {
     this.exile.emit();
   }
 
-  get canUseHpPotion(): boolean {
-    return (
-      campItemCount(this.game.inventory(), 'hp_potion') > 0 &&
-      agentCanBenefitFromItem(this.agent, 'hp_potion', this.game.statCapsByTier())
-    );
-  }
-
-  get canUseSpPotion(): boolean {
-    return (
-      campItemCount(this.game.inventory(), 'sp_potion') > 0 &&
-      agentCanBenefitFromItem(this.agent, 'sp_potion', this.game.statCapsByTier())
-    );
-  }
-
-  onHpPotionClick(ev: Event): void {
-    ev.stopPropagation();
-    if (!this.canUseHpPotion) return;
-    this.game.useItem('hp_potion', this.agent.id);
-  }
-
-  onSpPotionClick(ev: Event): void {
-    ev.stopPropagation();
-    if (!this.canUseSpPotion) return;
-    this.game.useItem('sp_potion', this.agent.id);
-  }
-
-  get canUseStability(): boolean {
-    return (
-      campItemCount(this.game.inventory(), 'stability_potion') > 0 &&
-      agentCanBenefitFromItem(
-        this.agent,
-        'stability_potion',
-        this.game.statCapsByTier(),
-      )
-    );
-  }
-
-  get canUseEnhancement(): boolean {
-    return (
-      campItemCount(this.game.inventory(), 'enhancement') > 0 &&
-      agentCanBenefitFromItem(this.agent, 'enhancement', this.game.statCapsByTier())
-    );
-  }
-
   get canUseRevival(): boolean {
     return (
       campItemCount(this.game.inventory(), 'revival') > 0 &&
@@ -107,16 +64,31 @@ export class AgentCardComponent implements OnChanges {
     );
   }
 
-  onStabilityClick(ev: Event): void {
-    ev.stopPropagation();
-    if (!this.canUseStability) return;
-    this.game.useItem('stability_potion', this.agent.id);
+  get showHeal(): boolean {
+    return this.agent.alive && !this.isDead;
   }
 
-  onEnhancementClick(ev: Event): void {
+  get canHeal(): boolean {
+    if (!this.showHeal || this.agent.hp >= this.agent.max_hp) return false;
+    return this.game.inventory().herbs >= this.game.herbHealCost();
+  }
+
+  get healDisabled(): boolean {
+    return !this.canHeal || this.game.commandInProgress();
+  }
+
+  get hpLow(): boolean {
+    return !this.isDead && this.hpPct <= 50;
+  }
+
+  get hpCritical(): boolean {
+    return !this.isDead && this.hpPct <= 20;
+  }
+
+  onHealClick(ev: Event): void {
     ev.stopPropagation();
-    if (!this.canUseEnhancement) return;
-    this.game.useItem('enhancement', this.agent.id);
+    if (!this.canHeal) return;
+    this.game.heal(this.agent.id);
   }
 
   onRevivalClick(ev: Event): void {
@@ -177,6 +149,21 @@ export class AgentCardComponent implements OnChanges {
 
   get isWorstMental(): boolean {
     return isWorstMentalState(this.agent.mental_state);
+  }
+
+  /** 職業線邊框主題 class（`line-farmer` 等）。 */
+  get cardLineClass(): string {
+    if (this.agent.is_protagonist) return 'line-protagonist';
+    const line = agentJobLine(this.agent);
+    return line ? `line-${line}` : 'line-none';
+  }
+
+  get cardTier(): number {
+    return this.agent.job?.tier ?? 0;
+  }
+
+  get cardGrade(): number {
+    return this.agent.job?.grade ?? 0;
   }
 
   get protagonistActions(): PlayerAction[] {

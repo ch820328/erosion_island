@@ -64,6 +64,72 @@ h3 {
   gap: 16px;
 }
 
+.mental-block {
+  padding-bottom: 4px;
+  border-bottom: 1px solid #3a4a3f44;
+}
+
+.mental-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.mental-val {
+  font-variant-numeric: tabular-nums;
+  color: #e8e1d5;
+}
+
+.mental-state.stable {
+  color: #34d399;
+}
+
+.mental-state.strained {
+  color: #facc15;
+}
+
+.mental-state.paranoid {
+  color: #fb923c;
+}
+
+.mental-state.broken,
+.mental-state.dementia {
+  color: #ef4444;
+}
+
+.mental-bar {
+  height: 6px;
+  background: #1e293b;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.mental-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.2s ease;
+}
+
+.mental-fill.stable {
+  background: linear-gradient(90deg, #059669, #34d399);
+}
+
+.mental-fill.strained {
+  background: linear-gradient(90deg, #ca8a04, #facc15);
+}
+
+.mental-fill.paranoid {
+  background: linear-gradient(90deg, #ea580c, #fb923c);
+}
+
+.mental-fill.broken,
+.mental-fill.dementia {
+  background: linear-gradient(90deg, #b91c1c, #ef4444);
+}
+
 .radar-block {
   display: flex;
   flex-wrap: wrap;
@@ -134,8 +200,14 @@ h3 {
   margin: 0;
 }
 
-.muted {
+.muted,
+.hint {
   color: #94a3b8;
+}
+
+.hint {
+  display: inline;
+  font-size: 11px;
 }
 
 .track {

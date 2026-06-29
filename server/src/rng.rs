@@ -26,6 +26,14 @@ impl Rng {
         Self { state: seed }
     }
 
+    pub fn state(&self) -> u32 {
+        self.state
+    }
+
+    pub fn from_state(state: u32) -> Self {
+        Self { state }
+    }
+
     /// 幸運倍率：1 + (luk − 10) / 20
     pub fn luck_multiplier(luk: u8) -> f64 {
         1.0 + (luk as f64 - 10.0) / 20.0

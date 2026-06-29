@@ -52,11 +52,8 @@ farm_wood_cost = 10.0
 farm_stone_cost = 5.0
 greenhouse_wood_cost = 10.0
 greenhouse_stone_cost = 5.0
-tcm_clinic_wood_cost = 8.0
-tcm_clinic_stone_cost = 7.0
-game_room_wood_cost = 8.0
-game_room_stone_cost = 7.0
-game_room_mental_per_day = 1.0   # 每座精神科診所每日全隊精神 +1
+resource_boost_wood_cost = 8.0
+resource_boost_stone_cost = 7.0
 explore_resource_scale = 0.35   # 探索單種資源 ≈ 對口工作 ×35%，低於專職
 # 以下 explore_*_min/max 已廢棄（探索改用 explore_resource_scale），保留僅相容舊檔
 explore_food_min = 2.0
@@ -88,7 +85,11 @@ earthquake_heavy_eff = 0.65
 sandstorm_outdoor_eff = 0.55
 sandstorm_work_eff = 0.75
 explore_empty_chance = 0.25
-explore_injury_chance = 0.10
+explore_injury_chance = 0.05
+work_injury_chance = 0.05
+field_injury_pct_min = 0.025   # 受傷扣血比例下限（max_hp × 此值 × 天數倍率）
+field_injury_pct_max = 0.10    # 受傷扣血比例上限
+field_injury_day_bonus_max = 2.0   # 受傷量：第1天 1×，第365天 3×（線性）
 explore_recruit_first_pct = 0.20   # 野外遭遇基準率 20%；÷存活人數，下限見下一行
 explore_recruit_min_pct = 0.01     # 野外遭遇下限 1%（探索／工作共用）
 explore_river_chance = 0.05
@@ -140,12 +141,12 @@ stability_orb_mental_per_day = 5.0   # 每顆安定球：每日全隊精神 +5�
 
 # ── 職業與升階 ────────────────────────────────────────────────────────────────
 [profession]
-grade_up_chance_per_tier = 0.0001   # 升等 0.01%×階數（0階0%，10階0.1%）
-tier_up_chance_per_tier = 0.001    # 升階 0.1%×階數（0階0%，10階1%）
+grade_up_chance_per_tier = 0.00002   # 升等 0.002%×階數（原 ÷5）
+tier_up_chance_per_tier = 0.0002    # 升階 0.02%×階數（原 ÷5）
 tier_base_chance = 0.0001       # @deprecated 未使用，保留 serde 相容
 tier_chance_per_10_actions = 0.0001
-tier_pity_counts = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]  # 升階保底：N階→N+1階需 N×100 次
-grade_pity_counts = [3000, 10000]  # 升品保底：0→1 需3000次、1→2 需10000次
+tier_pity_counts = [500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000]  # 升階保底 ×5
+grade_pity_counts = [15000, 50000]  # 升品保底 ×5
 tier_pity_count = 500           # @deprecated
 max_tier = 10
 protagonist_max_grade = 4        # 主角五階段升等：主角(0)→英雄→傳奇→守島者→救世主(4)
@@ -158,6 +159,8 @@ spawn_none = 0.90
 spawn_tier0 = 0.09
 spawn_tier1 = 0.005   # 徵得 NPC 職業階 tier=1（非品級 grade）
 spawn_tier2 = 0.005   # 徵得 NPC 職業階 tier=2
+self_discover_chance = 0.05  # 无職業者每次工作／探索 SP 悟職 5%（與徵人分開）
+max_per_profession_line = 7  # 單一職業線存活上限（含主角）
 tier_output_bonus_per_level = 0.10  # 主動本職產量：0 階 +10%，每升一階再多 +10%
 facility_bonus_pct_per_tier = 5.0   # 設施被動：0 階 0%，每階 +5%，上限 30%
 facility_bonus_pct_max = 30.0
@@ -171,6 +174,8 @@ hp_potion_max = 40.0
 stability_potion_mental_min = 12.0
 stability_potion_mental_max = 22.0
 stability_potion_stress_relief = 20.0
+herb_heal_cost = 1.0
+herb_heal_amount = 25.0
 
 # ── 磨損與 HP 侵蝕 ────────────────────────────────────────────────────────────
 [erosion]

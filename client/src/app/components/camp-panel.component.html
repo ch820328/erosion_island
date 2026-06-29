@@ -1,47 +1,88 @@
 <div class="camp">
   <h3>建造設施</h3>
   <p class="build-note">
-    由主角建造；同類耗材 +50%/座。中醫／精神科診所需药童系進階（藥師）以上；每人各可建 1 座，職業階 tier 2、4…再多 1（累加）。
+    由主角建造；同類耗材 +50%/座。產量 = 基礎 × 對口職業全員加成 × 資源強化設施。
   </p>
-  <div class="build-grid">
-    @for (card of facilityCards; track card.kind) {
-      <button
-        type="button"
-        class="build-card"
-        [class.disabled]="!card.enabled"
-        [disabled]="!card.enabled"
-        (click)="build(card.kind)"
-      >
-        <span class="build-title">{{ card.label }}({{ card.count }})</span>
-        <span class="build-cost-line">
-          <span [class.short]="card.shortWood">木材 {{ card.cost.wood }}</span>
-          <span [class.short]="card.shortStone">石材 {{ card.cost.stone }}</span>
-        </span>
-      </button>
-    }
+  <div class="shop-rows">
+    <div class="shop-row">
+      <div class="shop-icon-grid">
+        @for (card of resourceFacilityCards; track card.kind) {
+          <button
+            type="button"
+            class="shop-icon-btn facility"
+            [class.disabled]="!card.enabled"
+            [disabled]="!card.enabled"
+            [title]="facilityTooltip(card)"
+            (click)="build(card.kind)"
+          >
+            <span class="shop-icon" aria-hidden="true">{{ card.icon }}</span>
+            @if (card.count > 0) {
+              <span class="shop-count">×{{ card.count }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
+    <div class="shop-row">
+      <div class="shop-icon-grid">
+        @for (card of boostFacilityCards; track card.kind) {
+          <button
+            type="button"
+            class="shop-icon-btn facility-boost"
+            [class.disabled]="!card.enabled"
+            [disabled]="!card.enabled"
+            [title]="facilityTooltip(card)"
+            (click)="build(card.kind)"
+          >
+            <span class="shop-icon" aria-hidden="true">{{ card.icon }}</span>
+            @if (card.count > 0) {
+              <span class="shop-count">Lv{{ card.count }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
   </div>
 
   <h3>道具購買</h3>
-  <p class="build-note">球類起售各資源 100、水晶 50；同類每買 1 件下次價格翻倍</p>
-  <div class="build-grid">
-    @for (card of shopCards; track card.id) {
-      <button
-        type="button"
-        class="build-card shop-card"
-        [class.disabled]="!card.enabled"
-        [disabled]="!card.enabled"
-        (click)="purchase(card.id)"
-      >
-        <span class="build-title">{{ card.label }}({{ card.count }})</span>
-        <span class="build-hint">{{ card.hint }}</span>
-        <span class="build-cost-line">
-          <span [class.short]="card.shortFood">糧 {{ card.cost.food }}</span>
-          <span [class.short]="card.shortWater">水 {{ card.cost.water }}</span>
-          <span [class.short]="card.shortWood">木 {{ card.cost.wood }}</span>
-          <span [class.short]="card.shortStone">石 {{ card.cost.stone }}</span>
-          <span [class.short]="card.shortHerbs">藥 {{ card.cost.herbs }}</span>
-        </span>
-      </button>
-    }
+  <div class="shop-rows">
+    <div class="shop-row">
+      <div class="shop-icon-grid">
+        @for (card of orbShopCards; track card.id) {
+          <button
+            type="button"
+            class="shop-icon-btn orb"
+            [class.disabled]="!card.enabled"
+            [disabled]="!card.enabled"
+            [title]="shopTooltip(card)"
+            (click)="purchase(card.id)"
+          >
+            <span class="shop-icon" aria-hidden="true">{{ card.icon }}</span>
+            @if (card.count > 0) {
+              <span class="shop-count">×{{ card.count }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
+    <div class="shop-row">
+      <div class="shop-icon-grid">
+        @for (card of crystalShopCards; track card.id) {
+          <button
+            type="button"
+            class="shop-icon-btn crystal"
+            [class.disabled]="!card.enabled"
+            [disabled]="!card.enabled"
+            [title]="shopTooltip(card)"
+            (click)="purchase(card.id)"
+          >
+            <span class="shop-icon" aria-hidden="true">{{ card.icon }}</span>
+            @if (card.count > 0) {
+              <span class="shop-count">×{{ card.count }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
   </div>
 </div>

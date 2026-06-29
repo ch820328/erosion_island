@@ -7,7 +7,16 @@
 }
 
 .card {
-  border: 1px solid #3a4a3f66;
+  --card-tier: 0;
+  --card-grade: 0;
+  --job-r: 58;
+  --job-g: 74;
+  --job-b: 63;
+  --border-a: calc(0.38 + var(--card-grade) * 0.22);
+  --glow-a: calc(0.06 + var(--card-grade) * 0.14);
+  --glow-r: calc(2px + var(--card-tier) * 1.4px);
+  --glow-r2: calc(5px + var(--card-tier) * 2.4px);
+  border: 2px solid rgb(var(--job-r) var(--job-g) var(--job-b) / var(--border-a));
   background: #0f1115cc;
   border-radius: 5px;
   padding: 4px 5px;
@@ -16,6 +25,57 @@
   max-width: 100%;
   box-sizing: border-box;
   position: relative;
+  box-shadow:
+    0 0 var(--glow-r) rgb(var(--job-r) var(--job-g) var(--job-b) / var(--glow-a)),
+    0 0 var(--glow-r2) rgb(var(--job-r) var(--job-g) var(--job-b) / calc(var(--glow-a) * 0.45)),
+    inset 0 0 1px rgb(var(--job-r) var(--job-g) var(--job-b) / calc(var(--glow-a) * 0.35));
+}
+
+.card:not(.dead):not(.item-target):not(.mental-worst) {
+  transition:
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+/* 職業線：邊框／光暈 RGB */
+$job-lines: (
+  protagonist: 52 211 153,
+  none: 100 116 139,
+  farmer: 163 230 53,
+  lumberjack: 180 132 75,
+  miner: 148 163 184,
+  water: 56 189 248,
+  wanderer: 167 139 250,
+  apprentice: 251 191 36,
+  medical: 244 114 182,
+);
+
+@each $name, $rgb in $job-lines {
+  .card.line-#{$name} {
+    --job-r: #{nth($rgb, 1)};
+    --job-g: #{nth($rgb, 2)};
+    --job-b: #{nth($rgb, 3)};
+  }
+}
+
+:host-context(.roster-aside) .card {
+  padding-top: calc(4px * 0.85);
+  padding-bottom: calc(4px * 0.85);
+}
+
+:host-context(.roster-aside) {
+  .head {
+    margin-bottom: calc(3px * 0.9);
+  }
+
+  .meters {
+    gap: calc(4px * 0.9);
+    margin-bottom: calc(3px * 0.9);
+  }
+
+  .meter-head {
+    margin-bottom: calc(1px * 0.9);
+  }
 }
 
 .card.dead {
@@ -39,11 +99,33 @@
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   pointer-events: none;
   z-index: 20;
   border-radius: inherit;
+}
+
+.revive-btn {
+  pointer-events: auto;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #059669;
+  color: #ecfdf5;
+  background: #14532d;
+  cursor: pointer;
+}
+
+.revive-btn:hover:not(:disabled) {
+  background: #059669;
+}
+
+.revive-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .dead-skull {
@@ -65,32 +147,29 @@
 
 .card.grade-up-glow:not(.dead) {
   --gt: var(--glow-tier, 0);
-  --glow-a: calc(0.22 + var(--gt) / 10 * 0.78);
-  --glow-r: calc(5px + var(--gt) * 1.6px);
-  --glow-r2: calc(10px + var(--gt) * 2.8px);
-  border-color: rgba(251, 191, 36, var(--glow-a));
-  box-shadow:
-    0 0 var(--glow-r) rgba(251, 191, 36, calc(var(--glow-a) * 0.95)),
-    0 0 var(--glow-r2) rgba(167, 139, 250, calc(var(--glow-a) * 0.55)),
-    inset 0 0 calc(3px + var(--gt) * 0.4px) rgba(251, 191, 36, 0.25);
+  --flash-a: calc(0.28 + var(--card-grade) * 0.24 + var(--gt) / 10 * 0.35);
+  --flash-r: calc(6px + var(--gt) * 2px);
+  --flash-r2: calc(12px + var(--gt) * 3.2px);
+  --border-a: calc(0.55 + var(--card-grade) * 0.2);
   animation: grade-up-glow 2s ease-in-out infinite;
 }
 
 @keyframes grade-up-glow {
   0%,
   100% {
-    box-shadow:
-      0 0 calc(var(--glow-r) * 0.85) rgba(251, 191, 36, calc(var(--glow-a) * 0.8)),
-      0 0 calc(var(--glow-r2) * 0.75) rgba(167, 139, 250, calc(var(--glow-a) * 0.4)),
-      inset 0 0 calc(2px + var(--gt) * 0.3px) rgba(251, 191, 36, 0.18);
+    --pulse: 0.85;
   }
 
   50% {
-    box-shadow:
-      0 0 calc(var(--glow-r) * 1.25) rgba(251, 191, 36, var(--glow-a)),
-      0 0 calc(var(--glow-r2) * 1.15) rgba(192, 132, 252, calc(var(--glow-a) * 0.7)),
-      inset 0 0 calc(5px + var(--gt) * 0.6px) rgba(251, 191, 36, 0.35);
+    --pulse: 1.28;
   }
+}
+
+.card.grade-up-glow:not(.dead) {
+  box-shadow:
+    0 0 calc(var(--flash-r) * var(--pulse, 1)) rgb(var(--job-r) var(--job-g) var(--job-b) / var(--flash-a)),
+    0 0 calc(var(--flash-r2) * var(--pulse, 1)) rgb(var(--job-r) var(--job-g) var(--job-b) / calc(var(--flash-a) * 0.55)),
+    inset 0 0 calc(3px + var(--gt) * 0.5px) rgb(var(--job-r) var(--job-g) var(--job-b) / calc(var(--flash-a) * 0.35));
 }
 
 @keyframes mental-glow {
@@ -192,21 +271,95 @@
   cursor: not-allowed;
 }
 
-.exile {
+.exile,
+.heal,
+.head-btn.exile,
+.head-btn.heal {
   flex-shrink: 0;
   font-size: 8px;
   padding: 1px 3px;
   border-radius: 3px;
-  border: 1px solid #c8553d66;
-  color: #f0a090;
-  background: #2a1515;
+  line-height: 1.2;
   cursor: pointer;
 }
 
-.exile.confirm {
+.head-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.head-btn.heal.heal-warn:disabled,
+.head-btn.heal.heal-critical:disabled {
+  opacity: 1;
+}
+
+.exile,
+.head-btn.exile {
+  border: 1px solid #c8553d66;
+  color: #f0a090;
+  background: #2a1515;
+}
+
+.exile.confirm,
+.head-btn.exile.confirm {
   border-color: #c8553d;
   background: #c8553d;
   color: #fff;
+}
+
+.heal,
+.head-btn.heal {
+  border: 1px solid #05966966;
+  color: #a7f3d0;
+  background: #14532d;
+}
+
+.heal:hover:not(:disabled),
+.head-btn.heal:hover:not(:disabled) {
+  background: #059669;
+  color: #ecfdf5;
+}
+
+.head-btn.heal:disabled {
+  border-color: #05966933;
+  color: #6ee7b766;
+  background: #14532d88;
+}
+
+.head-btn.heal.heal-warn:not(:disabled),
+.head-btn.heal.heal-warn:disabled {
+  border-color: #ff2222;
+  color: #ffe4e4;
+  background: #5c1010;
+}
+
+.head-btn.heal.heal-warn:not(:disabled):hover {
+  background: #ff2222;
+  color: #fff;
+}
+
+.head-btn.heal.heal-critical:not(:disabled),
+.head-btn.heal.heal-critical:disabled {
+  border-color: #ff1a1a;
+  color: #fff;
+  background: #7a0f0f;
+  animation: heal-btn-blink 0.75s ease-in-out infinite;
+}
+
+.head-btn.heal.heal-critical:not(:disabled):hover {
+  background: #ff3333;
+}
+
+@keyframes heal-btn-blink {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 #ff222200;
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 4px 1px #ff222288;
+  }
 }
 
 .name {

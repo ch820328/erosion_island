@@ -134,12 +134,10 @@ fn use_hp_potion(state: &mut GameState, target_id: Option<&str>) -> CommandResul
         return fail("沒有 HP 藥水。");
     }
     let agent = &mut state.agents[idx];
-    let before = agent.hp;
-    agent.hp = agent.max_hp;
+    let gain = apply_hp_potion_to_agent(agent).unwrap_or(0.0);
     ok(&format!(
         "【{}】服用 HP 藥水，HP 補滿（+{:.0}）",
-        agent.name,
-        agent.hp - before
+        agent.name, gain
     ))
 }
 
@@ -157,12 +155,10 @@ fn use_sp_potion(state: &mut GameState, target_id: Option<&str>) -> CommandResul
         return fail("沒有 SP 藥水。");
     }
     let agent = &mut state.agents[idx];
-    let before = agent.sp;
-    agent.sp = agent.sp_max;
+    let gain = apply_sp_potion_to_agent(agent).unwrap_or(0);
     ok(&format!(
         "【{}】服用 SP 藥水，SP 補滿（+{}）",
-        agent.name,
-        agent.sp.saturating_sub(before)
+        agent.name, gain
     ))
 }
 
@@ -180,15 +176,46 @@ fn use_stability_potion(state: &mut GameState, config: &GameConfig, target_id: O
         return fail("沒有安定藥。");
     }
     let agent = &mut state.agents[idx];
+    let gain = apply_stability_potion_to_agent(agent, config).unwrap_or(0.0);
+    ok(&format!(
+        "【{}】服用安定藥，精神補滿（+{:.0}）",
+        agent.name, gain
+    ))
+}
+
+/// 探索撿到時當場服用；回傳 HP 恢復量。
+pub fn apply_hp_potion_to_agent(agent: &mut crate::models::Agent) -> Option<f64> {
+    if agent.hp >= agent.max_hp {
+        return None;
+    }
+    let before = agent.hp;
+    agent.hp = agent.max_hp;
+    Some(agent.hp - before)
+}
+
+/// 探索撿到時當場服用；回傳 SP 恢復量。
+pub fn apply_sp_potion_to_agent(agent: &mut crate::models::Agent) -> Option<u8> {
+    if agent.sp >= agent.sp_max {
+        return None;
+    }
+    let before = agent.sp;
+    agent.sp = agent.sp_max;
+    Some(agent.sp.saturating_sub(before))
+}
+
+/// 探索撿到時當場服用；回傳精神恢復量。
+pub fn apply_stability_potion_to_agent(
+    agent: &mut crate::models::Agent,
+    config: &GameConfig,
+) -> Option<f64> {
+    if agent.mental >= 100.0 {
+        return None;
+    }
     let before = agent.mental;
     agent.mental = 100.0;
     agent.stress = 0.0;
     agent.sync_mental_state(config);
-    ok(&format!(
-        "【{}】服用安定藥，精神補滿（+{:.0}）",
-        agent.name,
-        agent.mental - before
-    ))
+    Some(agent.mental - before)
 }
 
 fn enhancement_eligible_axes(agent: &crate::models::Agent, cap: u8) -> Vec<StatAxis> {
@@ -205,6 +232,44 @@ fn enhancement_eligible_axes(agent: &crate::models::Agent, cap: u8) -> Vec<StatA
         .collect()
 }
 
+fn axis_label(axis: StatAxis) -> &'static str {
+    match axis {
+        StatAxis::Str => "力量",
+        StatAxis::Agi => "敏捷",
+        StatAxis::Wis => "智慧",
+        StatAxis::Sta => "體力",
+        StatAxis::Luk => "運氣",
+    }
+}
+
+pub fn stat_axis_label(axis: StatAxis) -> &'static str {
+    axis_label(axis)
+}
+
+/// 增強藥水效果：隨機可升維度 +1～3。五維已滿時回傳 None。
+pub fn apply_enhancement_to_agent(
+    agent: &mut crate::models::Agent,
+    config: &GameConfig,
+    rng: &mut Rng,
+) -> Option<(StatAxis, u8)> {
+    let cap = agent.stat_cap(config);
+    let eligible = enhancement_eligible_axes(agent, cap);
+    if eligible.is_empty() {
+        return None;
+    }
+    let axis = *rng.choice(&eligible);
+    let bonus = rng.int(1, 3) as u8;
+    let cur = agent.stats.get(axis);
+    let new_v = (cur + bonus).min(cap);
+    let gained = new_v.saturating_sub(cur);
+    if gained == 0 {
+        return None;
+    }
+    agent.stats.set(axis, new_v);
+    agent.max_stats.set(axis, agent.max_stats.get(axis).max(new_v));
+    Some((axis, gained))
+}
+
 fn use_enhancement(
     state: &mut GameState,
     config: &GameConfig,
@@ -218,28 +283,18 @@ fn use_enhancement(
         return fail("找不到存活夥伴。");
     };
     let cap = state.agents[idx].stat_cap(config);
-    let eligible = enhancement_eligible_axes(&state.agents[idx], cap);
-    if eligible.is_empty() {
+    if enhancement_eligible_axes(&state.agents[idx], cap).is_empty() {
         return fail("該夥伴五維已達上限，無法使用增強藥水。");
     }
     if !CampItem::Enhancement.try_consume(&mut state.inventory) {
         return fail("沒有增強藥水。");
     }
-    let axis = *rng.choice(&eligible);
-    let bonus = rng.int(1, 3) as u8;
     let agent = &mut state.agents[idx];
-    let cur = agent.stats.get(axis);
-    let new_v = (cur + bonus).min(cap);
-    let gained = new_v.saturating_sub(cur);
-    agent.stats.set(axis, new_v);
-    agent.max_stats.set(axis, agent.max_stats.get(axis).max(new_v));
-    let axis_name = match axis {
-        StatAxis::Str => "力量",
-        StatAxis::Agi => "敏捷",
-        StatAxis::Wis => "智慧",
-        StatAxis::Sta => "體力",
-        StatAxis::Luk => "運氣",
+    let Some((axis, gained)) = apply_enhancement_to_agent(agent, config, rng) else {
+        CampItem::Enhancement.add_one(&mut state.inventory);
+        return fail("該夥伴五維已達上限，無法使用增強藥水。");
     };
+    let axis_name = axis_label(axis);
     ok(&format!(
         "【{}】服用增強藥水，{} +{}",
         agent.name, axis_name, gained
@@ -257,6 +312,7 @@ fn fail(msg: &str) -> CommandResult {
         grade_up: None,
         grade_up_tier: None,
         job_discovered: None,
+        speaker_job: None,
     }
 }
 
@@ -271,6 +327,7 @@ fn ok(msg: &str) -> CommandResult {
         grade_up: None,
         grade_up_tier: None,
         job_discovered: None,
+        speaker_job: None,
     }
 }
 

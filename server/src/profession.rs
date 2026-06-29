@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{GameConfig, ProfessionConfig};
-use crate::models::{DisasterType, PlayerAction};
+use crate::models::{Agent, DisasterType, PlayerAction};
 use crate::rng::Rng;
 use crate::stats::{StatAxis, Stats};
 
@@ -581,8 +581,27 @@ fn grow_axis(stats: &mut Stats, max_stats: &mut Stats, axis: StatAxis, pct: f64,
     max_stats.set(axis, max_stats.get(axis).max(new_v));
 }
 
+fn alive_count_on_line(agents: &[Agent], line: BaseLine) -> usize {
+    agents
+        .iter()
+        .filter(|a| a.alive && a.job.line == Some(line))
+        .count()
+}
+
+fn profession_line_has_room(agents: &[Agent], line: BaseLine, max: u8) -> bool {
+    alive_count_on_line(agents, line) < max as usize
+}
+
+fn available_profession_lines(agents: &[Agent], cfg: &ProfessionConfig) -> Vec<BaseLine> {
+    BaseLine::BASIC_POOL
+        .iter()
+        .copied()
+        .filter(|line| profession_line_has_room(agents, *line, cfg.max_per_profession_line))
+        .collect()
+}
+
 /// 野外遭遇職業分佈：90% 無職業、9% tier0、0.5% tier1、0.5% tier2（徵得時 grade=0）。
-pub fn roll_recruit_job(rng: &mut Rng, cfg: &ProfessionConfig) -> ProfessionSlot {
+pub fn roll_recruit_job(agents: &[Agent], rng: &mut Rng, cfg: &ProfessionConfig) -> ProfessionSlot {
     let raw: [(f64, Option<BaseLine>, u8); 4] = [
         (cfg.spawn_none, None, 0),
         (cfg.spawn_tier0, Some(*rng.choice(&BaseLine::BASIC_POOL)), 0),
@@ -596,8 +615,21 @@ pub fn roll_recruit_job(rng: &mut Rng, cfg: &ProfessionConfig) -> ProfessionSlot
     for (p, job_line, tier) in raw {
         acc += p;
         if r < acc {
+            if let Some(line) = job_line {
+                if !profession_line_has_room(agents, line, cfg.max_per_profession_line) {
+                    return ProfessionSlot::none();
+                }
+                return ProfessionSlot {
+                    line: Some(line),
+                    grade: 0,
+                    branch: 0,
+                    tier,
+                    tier_action_count: 0,
+                    grade_action_count: 0,
+                };
+            }
             return ProfessionSlot {
-                line: job_line,
+                line: None,
                 grade: 0,
                 branch: 0,
                 tier,
@@ -607,6 +639,47 @@ pub fn roll_recruit_job(rng: &mut Rng, cfg: &ProfessionConfig) -> ProfessionSlot
         }
     }
     ProfessionSlot::none()
+}
+
+/// 名額滿時無職業者悟職：先過 `self_discover_chance`，再依 tier0/1/2 權重抽線與階。
+pub fn roll_self_discover_job(
+    agents: &[Agent],
+    rng: &mut Rng,
+    cfg: &ProfessionConfig,
+) -> Option<ProfessionSlot> {
+    if cfg.self_discover_chance <= 0.0 || rng.next_f64() >= cfg.self_discover_chance {
+        return None;
+    }
+    let available = available_profession_lines(agents, cfg);
+    if available.is_empty() {
+        return None;
+    }
+    let raw: [(f64, u8); 3] = [
+        (cfg.spawn_tier0, 0),
+        (cfg.spawn_tier1, 1),
+        (cfg.spawn_tier2, 2),
+    ];
+    let sum: f64 = raw.iter().map(|(p, _)| p).sum();
+    if sum <= 0.0 {
+        return None;
+    }
+    let r = rng.next_f64() * sum;
+    let mut acc = 0.0;
+    for (p, tier) in raw {
+        acc += p;
+        if r < acc {
+            let line = *rng.choice(&available);
+            return Some(ProfessionSlot {
+                line: Some(line),
+                grade: 0,
+                branch: 0,
+                tier,
+                tier_action_count: 0,
+                grade_action_count: 0,
+            });
+        }
+    }
+    None
 }
 
 impl BaseLine {
@@ -724,29 +797,29 @@ mod tests {
     fn tier_up_chance_by_tier() {
         let cfg = GameConfig::default();
         assert!((cfg.profession.tier_up_display_chance(0) - 0.0).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_display_chance(5) - 0.005).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_display_chance(10) - 0.01).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_display_chance(3) - 0.003).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_roll_chance(0) - 0.001).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_roll_chance(4) - 0.005).abs() < 1e-9);
-        assert!((cfg.profession.tier_up_roll_chance(9) - 0.01).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(5) - 0.001).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(10) - 0.002).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_display_chance(3) - 0.0006).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(0) - 0.0002).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(4) - 0.001).abs() < 1e-9);
+        assert!((cfg.profession.tier_up_roll_chance(9) - 0.002).abs() < 1e-9);
         assert!((cfg.profession.grade_up_display_chance(0) - 0.0).abs() < 1e-9);
-        assert!((cfg.profession.grade_up_display_chance(10) - 0.001).abs() < 1e-9);
-        assert!((cfg.profession.grade_up_roll_chance(0) - 0.0001).abs() < 1e-9);
-        assert!((cfg.profession.grade_up_roll_chance(9) - 0.001).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_display_chance(10) - 0.0002).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_roll_chance(0) - 0.00002).abs() < 1e-9);
+        assert!((cfg.profession.grade_up_roll_chance(9) - 0.0002).abs() < 1e-9);
     }
 
     #[test]
     fn tier_pity_thresholds() {
         let cfg = GameConfig::default();
-        assert_eq!(cfg.profession.tier_pity_threshold(0), 100);
-        assert_eq!(cfg.profession.tier_pity_threshold(1), 200);
-        assert_eq!(cfg.profession.tier_pity_threshold(2), 300);
-        assert_eq!(cfg.profession.tier_pity_threshold(3), 400);
-        assert_eq!(cfg.profession.tier_pity_threshold(9), 1000);
-        assert_eq!(cfg.profession.grade_pity_threshold(0), 3000);
-        assert_eq!(cfg.profession.grade_pity_threshold(1), 10_000);
-        assert_eq!(cfg.profession.grade_pity_threshold(2), 10_000);
+        assert_eq!(cfg.profession.tier_pity_threshold(0), 500);
+        assert_eq!(cfg.profession.tier_pity_threshold(1), 1000);
+        assert_eq!(cfg.profession.tier_pity_threshold(2), 1500);
+        assert_eq!(cfg.profession.tier_pity_threshold(3), 2000);
+        assert_eq!(cfg.profession.tier_pity_threshold(9), 5000);
+        assert_eq!(cfg.profession.grade_pity_threshold(0), 15_000);
+        assert_eq!(cfg.profession.grade_pity_threshold(1), 50_000);
+        assert_eq!(cfg.profession.grade_pity_threshold(2), 50_000);
     }
 
     #[test]
@@ -755,7 +828,7 @@ mod tests {
 
         let cfg = GameConfig::default();
         let mut slot = ProfessionSlot::with_line(BaseLine::Farmer, 0);
-        slot.tier_action_count = 99;
+        slot.tier_action_count = 499;
         let mut stats = Stats::default();
         let mut max_stats = Stats::default();
         max_stats.str = 20;
@@ -781,7 +854,7 @@ mod tests {
         let cfg = GameConfig::default();
         let mut slot = ProfessionSlot::with_line(BaseLine::Farmer, 0);
         slot.tier_action_count = 50;
-        slot.grade_action_count = 2999;
+        slot.grade_action_count = 14_999;
         let mut stats = Stats::default();
         let mut max_stats = Stats::default();
         max_stats.str = 20;
@@ -803,11 +876,12 @@ mod tests {
     #[test]
     fn roll_recruit_job_distribution() {
         let cfg = GameConfig::default();
+        let agents: Vec<Agent> = Vec::new();
         let mut none = 0;
         let mut t0 = 0;
         let mut high = 0;
         for seed in 0..10_000u32 {
-            let job = roll_recruit_job(&mut Rng::new(seed), &cfg.profession);
+            let job = roll_recruit_job(&agents, &mut Rng::new(seed), &cfg.profession);
             match job.line {
                 None => none += 1,
                 Some(_) if job.tier == 0 => t0 += 1,
@@ -817,5 +891,22 @@ mod tests {
         assert!((none as f64 / 10_000.0 - 0.90).abs() < 0.02);
         assert!((t0 as f64 / 10_000.0 - 0.09).abs() < 0.02);
         assert!((high as f64 / 10_000.0 - 0.01).abs() < 0.01);
+    }
+
+    #[test]
+    fn roll_self_discover_job_rate() {
+        let cfg = GameConfig::default();
+        let agents: Vec<Agent> = Vec::new();
+        let mut hits = 0;
+        for seed in 0..20_000u32 {
+            if roll_self_discover_job(&agents, &mut Rng::new(seed), &cfg.profession).is_some() {
+                hits += 1;
+            }
+        }
+        assert!(
+            (hits as f64 / 20_000.0 - 0.05).abs() < 0.008,
+            "expected ~5% self discover, got {}",
+            hits as f64 / 20_000.0
+        );
     }
 }

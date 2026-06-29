@@ -50,11 +50,11 @@ impl ShopItemKind {
             ShopItemKind::MeditationOrb => "全隊 SP 上限 +3、每日 SP +1",
             ShopItemKind::RecoveryOrb => "全隊 HP 上限 +10、每日 HP +5",
             ShopItemKind::StabilityOrb => "每日全隊精神 +5（每顆累加，無上限提升）",
-            ShopItemKind::StrCrystal => "全隊力量 +1",
-            ShopItemKind::AgiCrystal => "全隊敏捷 +1",
-            ShopItemKind::WisCrystal => "全隊智慧 +1",
-            ShopItemKind::StaCrystal => "全隊耐力 +1",
-            ShopItemKind::LukCrystal => "全隊幸運 +1",
+            ShopItemKind::StrCrystal => "全隊力量 +1（含上限）",
+            ShopItemKind::AgiCrystal => "全隊敏捷 +1（含上限）",
+            ShopItemKind::WisCrystal => "全隊智慧 +1（含上限）",
+            ShopItemKind::StaCrystal => "全隊耐力 +1（含上限）",
+            ShopItemKind::LukCrystal => "全隊幸運 +1（含上限）",
         }
     }
 
@@ -142,16 +142,51 @@ fn pay_cost(state: &mut GameState, cost: &ShopCost) {
     state.inventory.herbs -= cost.herbs;
 }
 
+fn crystal_count(upgrades: &CampUpgrades, axis: StatAxis) -> u32 {
+    match axis {
+        StatAxis::Str => upgrades.str_crystals,
+        StatAxis::Agi => upgrades.agi_crystals,
+        StatAxis::Wis => upgrades.wis_crystals,
+        StatAxis::Sta => upgrades.sta_crystals,
+        StatAxis::Luk => upgrades.luk_crystals,
+    }
+}
+
 fn bump_stat_all(state: &mut GameState, axis: StatAxis, config: &GameConfig) {
     for a in &mut state.agents {
         if !a.alive {
             continue;
         }
-        let cap = a.stat_cap(config);
-        let v = a.stats.get(axis).saturating_add(1).min(cap);
-        a.stats.set(axis, v);
-        let mv = a.max_stats.get(axis).saturating_add(1).min(cap);
-        a.max_stats.set(axis, mv);
+        a.stats.set(axis, a.stats.get(axis).saturating_add(1));
+        let tier_cap = a.stat_cap(config);
+        let crystals = crystal_count(&state.camp_upgrades, axis);
+        let floor = tier_cap.saturating_add(crystals as u8);
+        a.max_stats.set(axis, a.max_stats.get(axis).max(floor));
+    }
+}
+
+/// 升階 clamp 後還原水晶額外上限（tier 上限 + 已購水晶數）。
+pub fn ensure_crystal_stat_floors(
+    agent: &mut crate::models::Agent,
+    upgrades: &CampUpgrades,
+    config: &GameConfig,
+) {
+    let tier_cap = agent.stat_cap(config);
+    for axis in [
+        StatAxis::Str,
+        StatAxis::Agi,
+        StatAxis::Wis,
+        StatAxis::Sta,
+        StatAxis::Luk,
+    ] {
+        let n = crystal_count(upgrades, axis);
+        if n == 0 {
+            continue;
+        }
+        let floor = tier_cap.saturating_add(n as u8);
+        if agent.max_stats.get(axis) < floor {
+            agent.max_stats.set(axis, floor);
+        }
     }
 }
 
@@ -161,7 +196,7 @@ pub fn apply_camp_bonuses_to_agent(
     upgrades: &CampUpgrades,
     config: &GameConfig,
 ) {
-    let cap = agent.stat_cap(config);
+    let tier_cap = agent.stat_cap(config);
     agent.sp_max = agent
         .sp_max
         .saturating_add(upgrades.meditation_orbs.saturating_mul(3) as u8);
@@ -169,20 +204,21 @@ pub fn apply_camp_bonuses_to_agent(
     agent.max_hp += upgrades.recovery_orbs as f64 * 10.0;
     agent.hp = agent.hp.min(agent.max_hp);
 
-    for (axis, n) in [
-        (StatAxis::Str, upgrades.str_crystals),
-        (StatAxis::Agi, upgrades.agi_crystals),
-        (StatAxis::Wis, upgrades.wis_crystals),
-        (StatAxis::Sta, upgrades.sta_crystals),
-        (StatAxis::Luk, upgrades.luk_crystals),
+    for axis in [
+        StatAxis::Str,
+        StatAxis::Agi,
+        StatAxis::Wis,
+        StatAxis::Sta,
+        StatAxis::Luk,
     ] {
-        let bonus = n as u8;
-        if bonus > 0 {
-            agent.stats.set(axis, agent.stats.get(axis).saturating_add(bonus).min(cap));
-            agent
-                .max_stats
-                .set(axis, agent.max_stats.get(axis).saturating_add(bonus).min(cap));
+        let n = crystal_count(upgrades, axis);
+        if n == 0 {
+            continue;
         }
+        let bonus = n as u8;
+        agent.stats.set(axis, agent.stats.get(axis).saturating_add(bonus));
+        let floor = tier_cap.saturating_add(bonus);
+        agent.max_stats.set(axis, agent.max_stats.get(axis).max(floor));
     }
 }
 
@@ -255,6 +291,7 @@ fn fail(msg: &str) -> CommandResult {
         grade_up: None,
         grade_up_tier: None,
         job_discovered: None,
+        speaker_job: None,
     }
 }
 
@@ -269,6 +306,7 @@ fn ok(msg: &str) -> CommandResult {
         grade_up: None,
         grade_up_tier: None,
         job_discovered: None,
+        speaker_job: None,
     }
 }
 
@@ -326,5 +364,23 @@ mod tests {
         assert!(r.ok);
         assert!((s.agents[0].mental - before).abs() < 1e-6);
         assert_eq!(s.camp_upgrades.stability_orbs, 1);
+    }
+
+    #[test]
+    fn purchase_crystal_raises_max_beyond_tier_cap() {
+        let cfg = GameConfig::default();
+        let mut s = GameState::new(vec![Agent::protagonist(&cfg)], &cfg);
+        let tier_cap = s.agents[0].stat_cap(&cfg);
+        s.agents[0].stats.str = tier_cap;
+        s.agents[0].max_stats.str = tier_cap;
+        s.resources.food = 200.0;
+        s.resources.water = 200.0;
+        s.resources.wood = 200.0;
+        s.resources.stone = 200.0;
+        s.inventory.herbs = 200.0;
+        let r = purchase_shop_item(&mut s, &cfg, ShopItemKind::StrCrystal);
+        assert!(r.ok);
+        assert_eq!(s.agents[0].stats.str, tier_cap + 1);
+        assert_eq!(s.agents[0].max_stats.str, tier_cap + 1);
     }
 }

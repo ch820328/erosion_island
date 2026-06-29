@@ -1,10 +1,12 @@
 <div
-  class="card"
+  [class]="'card ' + cardLineClass"
   [class.dead]="isDead"
   [class.item-target]="isItemTarget && !isDead"
   [class.mental-worst]="isWorstMental && !isDead && gradeUpGlowTier == null"
   [class.grade-up-glow]="gradeUpGlowTier != null && !isDead"
-  [style.--glow-tier]="gradeUpGlowTier ?? 0"
+  [style.--card-tier]="cardTier"
+  [style.--card-grade]="cardGrade"
+  [style.--glow-tier]="gradeUpGlowTier ?? cardTier"
 >
   @if (isItemTarget) {
     <button type="button" class="pick-item" (click)="pickForItem()">
@@ -17,11 +19,23 @@
       @if (canExile) {
         <button
           type="button"
-          class="exile"
+          class="head-btn exile"
           [class.confirm]="exileConfirm"
           (click)="onExileClick($event)"
         >
           {{ exileConfirm ? '確認' : '放逐' }}
+        </button>
+      }
+      @if (showHeal) {
+        <button
+          type="button"
+          class="head-btn heal"
+          [class.heal-warn]="hpLow"
+          [class.heal-critical]="hpCritical"
+          [disabled]="healDisabled"
+          (click)="onHealClick($event)"
+        >
+          治療
         </button>
       }
       <button type="button" class="name" (click)="openDetail($event)">
@@ -34,35 +48,7 @@
       </span>
     </div>
     <div class="head-right">
-      <div class="head-items">
-        <button
-          type="button"
-          class="item-icon stability"
-          [disabled]="!canUseStability"
-          title="使用安定藥"
-          (click)="onStabilityClick($event)"
-        >
-          🧘
-        </button>
-        <button
-          type="button"
-          class="item-icon enhancement"
-          [disabled]="!canUseEnhancement"
-          title="使用增強藥水"
-          (click)="onEnhancementClick($event)"
-        >
-          ⚡
-        </button>
-        <button
-          type="button"
-          class="item-icon revival"
-          [disabled]="!canUseRevival"
-          title="使用復活道具"
-          (click)="onRevivalClick($event)"
-        >
-          ♻
-        </button>
-      </div>
+      <div class="head-items"></div>
       <span class="job">{{ jobLabel }}</span>
     </div>
   </div>
@@ -73,15 +59,6 @@
         <span class="meter-label hp-label">HP</span>
         <span class="meter-val">
           <span>{{ floorAmt(agent.hp) }}/{{ floorAmt(agent.max_hp) }}</span>
-          <button
-            type="button"
-            class="potion hp"
-            [disabled]="!canUseHpPotion"
-            title="使用 HP 藥水"
-            (click)="onHpPotionClick($event)"
-          >
-            +
-          </button>
         </span>
       </div>
       <div class="bar"><div class="fill hp" [style.width.%]="hpPct"></div></div>
@@ -91,15 +68,6 @@
         <span class="meter-label sp-label">SP</span>
         <span class="meter-val">
           <span>{{ floorAmt(agent.sp) }}/{{ floorAmt(agent.sp_max) }}</span>
-          <button
-            type="button"
-            class="potion sp"
-            [disabled]="!canUseSpPotion"
-            title="使用 SP 藥水"
-            (click)="onSpPotionClick($event)"
-          >
-            +
-          </button>
         </span>
       </div>
       <div class="bar"><div class="fill sp" [style.width.%]="spPct"></div></div>
@@ -109,15 +77,30 @@
   @if (agent.is_protagonist && agent.alive && protagonistActions.length) {
     <div class="actions protagonist-actions">
       @for (act of protagonistActions; track act) {
-        <button type="button" class="act" (click)="doAction(act)">
+        <button
+          type="button"
+          class="act"
+          [disabled]="game.commandInProgress()"
+          (click)="doAction(act)"
+        >
           {{ actionLabel(act) }}
         </button>
       }
     </div>
   }
   @if (isDead) {
-    <div class="dead-overlay" aria-hidden="true">
+    <div class="dead-overlay">
       <span class="dead-skull">💀</span>
+      @if (canUseRevival) {
+        <button
+          type="button"
+          class="revive-btn"
+          [disabled]="game.commandInProgress()"
+          (click)="onRevivalClick($event)"
+        >
+          復活
+        </button>
+      }
     </div>
   }
 </div>

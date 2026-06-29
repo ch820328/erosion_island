@@ -1,6 +1,8 @@
 //! Erosion Island 後端伺服器（axum + tokio）。
 //! REST 控制遊戲推進，WebSocket 即時推播 DayReport，對應 docs/03_api_schema.md。
 
+#![recursion_limit = "256"]
+
 use std::sync::{Arc, Mutex};
 
 use axum::{
@@ -20,6 +22,7 @@ use tower_http::cors::CorsLayer;
 
 use erosion_island::config::GameConfig;
 use erosion_island::game::GameLoop;
+use erosion_island::persist;
 use erosion_island::facilities::FacilityKind;
 use erosion_island::items::CampItem;
 use erosion_island::shop::ShopItemKind;
@@ -33,6 +36,8 @@ struct AppState {
     tx: broadcast::Sender<String>,
     /// 推進一天排隊，避免連點並發改寫狀態。
     tick_gate: Arc<AsyncMutex<()>>,
+    /// 本次啟動是否自磁碟還原存檔。
+    restored_from_save: bool,
 }
 
 fn default_cast() -> Vec<Agent> {
@@ -44,6 +49,23 @@ fn new_game(seed: u32) -> GameLoop {
     GameLoop::new(default_cast(), GameConfig::load(), seed)
 }
 
+fn init_game() -> (GameLoop, Vec<String>, bool) {
+    if let Some((game, omens)) = persist::try_load_game() {
+        return (game, omens, true);
+    }
+    tracing::info!("無存檔，開始新局");
+    (new_game(42), Vec::new(), false)
+}
+
+fn persist_app(st: &AppState) {
+    let game = st.game.lock().unwrap();
+    let omens = st.last_omens.lock().unwrap();
+    let path = persist::save_path();
+    if let Err(e) = persist::save(&path, &game, &omens) {
+        tracing::warn!("存檔失敗 {}: {}", path.display(), e);
+    }
+}
+
 #[tokio::main]
 async fn main() {
     if dotenvy::from_path("../.env").is_err() {
@@ -52,11 +74,13 @@ async fn main() {
     tracing_subscriber::fmt().with_target(false).init();
 
     let (tx, _rx) = broadcast::channel::<String>(256);
+    let (game, omens, restored) = init_game();
     let state = AppState {
-        game: Arc::new(Mutex::new(new_game(42))),
-        last_omens: Arc::new(Mutex::new(Vec::new())),
+        game: Arc::new(Mutex::new(game)),
+        last_omens: Arc::new(Mutex::new(omens)),
         tx,
         tick_gate: Arc::new(AsyncMutex::new(())),
+        restored_from_save: restored,
     };
 
     let app = Router::new()
@@ -72,6 +96,7 @@ async fn main() {
         .route("/api/repair-fort", post(post_repair_fort))
         .route("/api/use-item", post(post_use_item))
         .route("/api/exile", post(post_exile))
+        .route("/api/heal", post(post_heal))
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -87,7 +112,7 @@ async fn main() {
 }
 
 /// 玩家可見的遊戲快照（不含隱藏天災排程）。
-fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
+fn snapshot(game: &GameLoop, last_omens: &[String], restored: bool) -> serde_json::Value {
     json!({
         "currentDay": game.state.current_day,
         "totalDays": game.config.total_days(),
@@ -98,6 +123,11 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
         "statCapsByTier": game.config.character.stat_caps_by_tier,
         "statCap": game.config.character.max_stat_cap(),
         "agentCount": game.state.agents.len(),
+        "saveMeta": {
+            "autoSave": true,
+            "restored": restored,
+            "path": persist::save_path().to_string_lossy(),
+        },
         "resources": game.state.resources,
         "inventory": game.state.inventory,
         "campUpgrades": game.state.camp_upgrades,
@@ -108,14 +138,19 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
         "passiveBreakdown": game.state.passive_breakdown(&game.config),
         "dailyDelta": game.state.daily_resource_delta(&game.config),
         "dailyHerbDelta": game.state.daily_herb_delta(&game.config),
+        "herbHealCost": game.config.healing.herb_heal_cost,
+        "herbHealAmount": game.config.healing.herb_heal_amount,
         "facilityCosts": {
             "reservoir": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::Reservoir),
             "mine_shaft": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::MineShaft),
             "sawmill": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::Sawmill),
             "farm": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::Farm),
             "greenhouse": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::Greenhouse),
-            "tcm_clinic": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::TcmClinic),
-            "game_room": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::GameRoom),
+            "food_boost": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::FoodBoost),
+            "water_boost": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::WaterBoost),
+            "wood_boost": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::WoodBoost),
+            "stone_boost": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::StoneBoost),
+            "herb_boost": erosion_island::facilities::facility_build_cost(&game.state, &game.config, erosion_island::facilities::FacilityKind::HerbBoost),
         },
         "facilityBuildable": {
             "reservoir": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::Reservoir),
@@ -123,8 +158,11 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
             "sawmill": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::Sawmill),
             "farm": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::Farm),
             "greenhouse": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::Greenhouse),
-            "tcm_clinic": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::TcmClinic),
-            "game_room": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::GameRoom),
+            "food_boost": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::FoodBoost),
+            "water_boost": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::WaterBoost),
+            "wood_boost": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::WoodBoost),
+            "stone_boost": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::StoneBoost),
+            "herb_boost": erosion_island::facilities::facility_buildable(&game.state, erosion_island::facilities::FacilityKind::HerbBoost),
         },
         "shopCosts": {
             "meditation_orb": erosion_island::shop::shop_item_cost(&game.state, &game.config, ShopItemKind::MeditationOrb),
@@ -137,21 +175,22 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
             "luk_crystal": erosion_island::shop::shop_item_cost(&game.state, &game.config, ShopItemKind::LukCrystal),
         },
         "fortUpgradeCost": {
-            "food": erosion_island::resources::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
-            "water": erosion_island::resources::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
-            "wood": erosion_island::resources::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
-            "stone": erosion_island::resources::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
+            "food": erosion_island::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
+            "water": erosion_island::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
+            "wood": erosion_island::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
+            "stone": erosion_island::fort_upgrade_unit_cost(&game.config, game.state.resources.fortification.level),
         },
         "fortRepairCost": {
-            "wood": erosion_island::resources::fort_repair_unit(&game.config, game.state.resources.fortification.level),
-            "stone": erosion_island::resources::fort_repair_unit(&game.config, game.state.resources.fortification.level),
-            "gain": erosion_island::resources::fort_repair_unit(&game.config, game.state.resources.fortification.level),
+            "wood": erosion_island::fort_repair_unit(&game.config, game.state.resources.fortification.level),
+            "stone": erosion_island::fort_repair_unit(&game.config, game.state.resources.fortification.level),
+            "gain": erosion_island::fort_repair_unit(&game.config, game.state.resources.fortification.level),
         },
         "weather": game.state.weather,
         "professionRules": {
             "spawnNone": game.config.profession.spawn_none,
             "spawnTier0": game.config.profession.spawn_tier0,
             "spawnTierHigh": game.config.profession.spawn_tier1 + game.config.profession.spawn_tier2,
+            "selfDiscoverChance": game.config.profession.self_discover_chance,
             "gradeUpChancePerTier": game.config.profession.grade_up_chance_per_tier,
             "gradeUpChance": game.config.profession.grade_up_chance_per_tier,
             "tierUpChancePerTier": game.config.profession.tier_up_chance_per_tier,
@@ -169,7 +208,7 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
             .state
             .agents
             .iter()
-            .map(erosion_island::models::agent_client_value)
+            .map(|a| erosion_island::models::agent_client_value(a, &game.state, &game.config))
             .collect::<Vec<_>>(),
     })
 }
@@ -177,7 +216,7 @@ fn snapshot(game: &GameLoop, last_omens: &[String]) -> serde_json::Value {
 async fn get_state(State(st): State<AppState>) -> impl IntoResponse {
     let game = st.game.lock().unwrap();
     let omens = st.last_omens.lock().unwrap();
-    Json(snapshot(&game, &omens))
+    Json(snapshot(&game, &omens, st.restored_from_save))
 }
 
 #[derive(Deserialize)]
@@ -193,31 +232,44 @@ async fn post_new(State(st): State<AppState>, Json(req): Json<NewReq>) -> impl I
         let mut omens = st.last_omens.lock().unwrap();
         omens.clear();
     }
+    persist_app(&st);
     let game = st.game.lock().unwrap();
     let omens = st.last_omens.lock().unwrap();
-    Json(snapshot(&game, &omens))
+    Json(snapshot(&game, &omens, st.restored_from_save))
 }
 
 async fn post_tick(State(st): State<AppState>) -> impl IntoResponse {
     let st = st.clone();
     tokio::spawn(async move {
         let _guard = st.tick_gate.lock().await;
-        let report = {
+        let (report, auto_results) = {
             let mut game = st.game.lock().unwrap();
             let report = game.advance_day();
             let mut omens = st.last_omens.lock().unwrap();
             *omens = report.omens.clone();
-            report
+            let auto_results = if !report.loop_ended && !game.state.game_over {
+                erosion_island::auto_action::auto_execute_all_companions(&mut game)
+            } else {
+                vec![]
+            };
+            (report, auto_results)
         };
         if let Ok(payload) = serde_json::to_string(&json!({ "type": "day:report", "data": report })) {
             let _ = st.tx.send(payload);
         }
-        let snap = {
-            let game = st.game.lock().unwrap();
-            let omens = st.last_omens.lock().unwrap();
-            json!({ "type": "snapshot", "data": snapshot(&game, &omens) })
-        };
-        send_ws(&st, snap);
+        let had_auto = !auto_results.is_empty();
+        for result in auto_results {
+            push_result(&st, result);
+        }
+        if !had_auto {
+            let snap = {
+                let game = st.game.lock().unwrap();
+                let omens = st.last_omens.lock().unwrap();
+                json!({ "type": "snapshot", "data": snapshot(&game, &omens, st.restored_from_save) })
+            };
+            send_ws(&st, snap);
+            persist_app(&st);
+        }
     });
     Json(json!({ "ok": true }))
 }
@@ -293,9 +345,10 @@ fn push_result(st: &AppState, result: erosion_island::resources::CommandResult) 
     let snap = {
         let game = st.game.lock().unwrap();
         let omens = st.last_omens.lock().unwrap();
-        json!({ "type": "snapshot", "data": snapshot(&game, &omens) })
+        json!({ "type": "snapshot", "data": snapshot(&game, &omens, st.restored_from_save) })
     };
     send_ws(st, snap);
+    persist_app(st);
 }
 
 #[derive(Deserialize)]
@@ -315,8 +368,11 @@ async fn post_build_facility(
         "sawmill" => FacilityKind::Sawmill,
         "farm" => FacilityKind::Farm,
         "greenhouse" => FacilityKind::Greenhouse,
-        "tcm_clinic" => FacilityKind::TcmClinic,
-        "game_room" => FacilityKind::GameRoom,
+        "food_boost" => FacilityKind::FoodBoost,
+        "water_boost" => FacilityKind::WaterBoost,
+        "wood_boost" => FacilityKind::WoodBoost,
+        "stone_boost" => FacilityKind::StoneBoost,
+        "herb_boost" => FacilityKind::HerbBoost,
         _ => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -416,6 +472,15 @@ async fn post_exile(State(st): State<AppState>, Json(req): Json<ExileReq>) -> im
     Json(result).into_response()
 }
 
+async fn post_heal(State(st): State<AppState>, Json(req): Json<ExileReq>) -> impl IntoResponse {
+    let result = {
+        let mut game = st.game.lock().unwrap();
+        game.issue_heal(&req.agent_id)
+    };
+    push_result(&st, result.clone());
+    Json(result).into_response()
+}
+
 async fn ws_handler(ws: WebSocketUpgrade, State(st): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, st))
 }
@@ -426,7 +491,7 @@ async fn handle_socket(mut socket: WebSocket, st: AppState) {
     let initial = {
         let game = st.game.lock().unwrap();
         let omens = st.last_omens.lock().unwrap();
-        let snap = json!({ "type": "snapshot", "data": snapshot(&game, &omens) });
+        let snap = json!({ "type": "snapshot", "data": snapshot(&game, &omens, st.restored_from_save) });
         serde_json::to_string(&snap).ok()
     };
     if let Some(s) = initial {

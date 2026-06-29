@@ -6,7 +6,13 @@
         <div class="banner" [class]="m.banner">{{ m.text }}</div>
       } @else {
         <div class="line">
-          <span class="who">{{ m.name }}：</span>
+          <span class="who">
+            <span class="who-name">{{ m.name }}</span>
+            @if (m.jobLabel) {
+              <span class="who-job">（{{ m.jobLabel }}）</span>
+            }
+            <span class="who-colon">：</span>
+          </span>
           <span class="text">{{ m.text }}</span>
           @if (m.streaming) {
             <span class="cursor">▍</span>

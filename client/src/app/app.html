@@ -6,6 +6,14 @@
         365 天無人島 AI 生存博弈 · Rust 後端 + Angular 前端
         <span [class.on]="game.connected()" class="dot"></span>
         {{ game.connected() ? '已連線' : '未連線' }}
+        @if (game.saveMeta()?.autoSave) {
+          <span class="save-hint">
+            · 自動存檔
+            @if (game.saveRestored()) {
+              （已恢復進度）
+            }
+          </span>
+        }
       </p>
     </div>
     <div class="controls">
@@ -41,11 +49,11 @@
         <button
           type="button"
           class="roster-action-btn smart"
-          title="僅指派倖存者：有職業做對口工作，無職業探索（不含主角）"
-          [disabled]="!game.canAutoExecuteAll()"
+          title="推進新一天後會自動派工；也可手動再派（需有 SP）"
+          [disabled]="!game.canAutoExecuteAll() || game.commandInProgress()"
           (click)="game.autoExecuteAll()"
         >
-          夥伴自動
+          {{ game.commandInProgress() ? '執行中…' : '夥伴自動' }}
         </button>
       </div>
       <div class="agent-grid">
@@ -75,29 +83,7 @@
                 />
               </div>
             </div>
-            <div class="protagonist-tools">
-              <div class="items-strip">
-                @for (def of campItemDefs; track def.id) {
-                  <button
-                    class="item-btn"
-                    [class.active]="game.pendingItemUse() === def.id"
-                    [disabled]="!campItemCount(game.inventory(), def.id)"
-                    (click)="game.startItemUse(def.id)"
-                  >
-                    {{ def.shortLabel }} ×{{ campItemCount(game.inventory(), def.id) }}
-                  </button>
-                }
-              </div>
-            </div>
           </div>
-        }
-        @if (game.pendingItemUse(); as item) {
-          <p class="item-pending">
-            已選 {{ itemLabels[item] }}，點左側人物卡使用
-            <button type="button" class="item-btn link" (click)="game.cancelItemUse()">
-              取消
-            </button>
-          </p>
         }
       </div>
       <app-log-console [messages]="game.messages()" />
@@ -189,7 +175,7 @@
             [title]="fortRepairTooltip()"
             (click)="repairFort()"
           >
-            修理
+            資材修理
           </button>
           <button
             type="button"
@@ -198,7 +184,7 @@
             [title]="fortUpgradeTooltip()"
             (click)="upgradeFort()"
           >
-            升級
+            工事升級
           </button>
         </div>
       </div>

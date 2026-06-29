@@ -7,9 +7,6 @@ import { LogConsoleComponent } from './components/log-console.component';
 import { MapPanelComponent } from './components/map-panel.component';
 import { GameService } from './game.service';
 import {
-  CAMP_ITEM_DEFS,
-  ITEM_LABEL,
-  campItemCount,
   formatAmt,
   formatDailyDelta,
   formatPair,
@@ -31,9 +28,6 @@ import {
 })
 export class App implements OnInit, OnDestroy {
   protected readonly game = inject(GameService);
-  protected readonly campItemDefs = CAMP_ITEM_DEFS;
-  protected readonly campItemCount = campItemCount;
-  protected readonly itemLabels = ITEM_LABEL;
   protected readonly fmtDelta = formatDailyDelta;
   protected readonly fmtAmt = formatAmt;
   protected readonly fmtPair = formatPair;
@@ -121,8 +115,8 @@ export class App implements OnInit, OnDestroy {
   fortRepairTooltip(): string {
     const c = this.game.fortRepairCost();
     return (
-      `工事修理：耗木 ${formatAmt(c.wood)}、石 ${formatAmt(c.stone)}，` +
-      `恢復 ${formatAmt(c.gain)}（工事等級每升一級 ×2；不耗 SP）`
+      `資材修理：耗木 ${formatAmt(c.wood)}、石 ${formatAmt(c.stone)}，` +
+      `恢復 ${formatAmt(c.gain)}（不耗 SP；工事等級每升一級 ×2）`
     );
   }
 
@@ -130,7 +124,7 @@ export class App implements OnInit, OnDestroy {
     this.game.repairFort();
   }
 
-  /** 培養間被動產藥（不含外科診所消耗）。 */
+  /** 培養間被動產藥。 */
   herbProd(): number {
     return this.game.passiveBreakdown().herbs.total;
   }

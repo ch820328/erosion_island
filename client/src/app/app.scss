@@ -152,7 +152,7 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: calc(6px * 0.9);
   flex-shrink: 0;
 }
 
@@ -274,7 +274,7 @@ h2 {
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 4px;
+  gap: calc(3px * 0.9) 4px;
   align-items: start;
   align-content: start;
   overflow: visible;
@@ -329,10 +329,7 @@ main.center-column {
 }
 
 .protagonist-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
+  min-width: 0;
 }
 
 .protagonist-block {

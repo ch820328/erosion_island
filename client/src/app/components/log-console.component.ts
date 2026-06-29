@@ -22,7 +22,7 @@ export class LogConsoleComponent implements OnChanges, AfterViewChecked {
   private pendingScroll = false;
 
   trackMsg(m: ChatMessage, i: number): string {
-    return m.id ?? `i${i}-${m.banner ?? ''}-${m.name}-${m.text.length}`;
+    return m.id ?? `i${i}-${m.banner ?? ''}-${m.name}-${m.jobLabel ?? ''}-${m.text.length}`;
   }
 
   onScroll(): void {

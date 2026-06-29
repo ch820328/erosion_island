@@ -7,6 +7,7 @@ import {
   ChatMessage,
   CommandResult,
   DayReport,
+  DEFAULT_FACILITY_COSTS,
   DEFAULT_PROFESSION_RULES,
   DEFAULT_SHOP_COSTS,
   DEFAULT_STAT_CAP,
@@ -22,6 +23,7 @@ import {
   ShopItemKind,
   WeatherKind,
   MineShaft,
+  jobDisplay,
   normalizeSnapshot,
   campItemCount,
   buildExecuteAllTasks,
@@ -33,6 +35,7 @@ import {
   PROTAGONIST_ID,
   Resources,
   Snapshot,
+  SaveMeta,
 } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -53,32 +56,28 @@ export class GameService {
   });
   readonly passiveRates = signal({ food: 0, water: 0, wood: 0, stone: 0 });
   readonly passiveBreakdown = signal<PassiveBreakdown>({
-    food: { facility: 0, direct: 0, bonus_pct: 0, total: 0 },
-    water: { facility: 0, direct: 0, bonus_pct: 0, total: 0 },
-    wood: { facility: 0, direct: 0, bonus_pct: 0, total: 0 },
-    stone: { facility: 0, direct: 0, bonus_pct: 0, total: 0 },
-    herbs: { facility: 0, direct: 0, bonus_pct: 0, total: 0 },
-    tcm: { clinics: 0, doctors: 0, daily_slots: 0, herb_per_hp: 1, enabled: false },
+    food: { facility: 0, direct: 0, bonus_pct: 0, boost_pct: 0, total: 0 },
+    water: { facility: 0, direct: 0, bonus_pct: 0, boost_pct: 0, total: 0 },
+    wood: { facility: 0, direct: 0, bonus_pct: 0, boost_pct: 0, total: 0 },
+    stone: { facility: 0, direct: 0, bonus_pct: 0, boost_pct: 0, total: 0 },
+    herbs: { facility: 0, direct: 0, bonus_pct: 0, boost_pct: 0, total: 0 },
   });
   readonly dailyDelta = signal({ food: 0, water: 0, wood: 0, stone: 0 });
   readonly dailyHerbDelta = signal(0);
-  readonly facilityCosts = signal<FacilityCosts>({
-    reservoir: { wood: 12, stone: 3 },
-    mine_shaft: { wood: 6, stone: 9 },
-    sawmill: { wood: 15, stone: 0 },
-    farm: { wood: 10, stone: 5 },
-    greenhouse: { wood: 10, stone: 5 },
-    tcm_clinic: { wood: 8, stone: 7 },
-    game_room: { wood: 8, stone: 7 },
-  });
+  readonly herbHealCost = signal(1);
+  readonly herbHealAmount = signal(25);
+  readonly facilityCosts = signal<FacilityCosts>({ ...DEFAULT_FACILITY_COSTS });
   readonly facilityBuildable = signal<FacilityBuildable>({
-    reservoir: false,
-    mine_shaft: false,
-    sawmill: true,
     farm: true,
+    reservoir: false,
+    sawmill: true,
+    mine_shaft: false,
     greenhouse: true,
-    tcm_clinic: false,
-    game_room: false,
+    food_boost: true,
+    water_boost: true,
+    wood_boost: true,
+    stone_boost: true,
+    herb_boost: true,
   });
   readonly shopCosts = signal<ShopCosts>({ ...DEFAULT_SHOP_COSTS });
   readonly fortUpgradeCost = signal<FortUpgradeCost>({
@@ -136,12 +135,17 @@ export class GameService {
     reservoirs: 0,
     sawmills: 0,
     greenhouses: 0,
-    tcm_clinics: 0,
-    game_rooms: 0,
+    food_boosts: 0,
+    water_boosts: 0,
+    wood_boosts: 0,
+    stone_boosts: 0,
+    herb_boosts: 0,
   });
   readonly mineShafts = signal<MineShaft[]>([]);
   readonly omens = signal<string[]>([]);
   readonly messages = signal<ChatMessage[]>([]);
+  readonly saveMeta = signal<SaveMeta | null>(null);
+  readonly saveRestored = computed(() => this.saveMeta()?.restored === true);
   /** 職業升等光暈：agentId → 當下 tier（0～10 決定強度）。 */
   private readonly gradeUpGlowMap = signal<Record<string, number>>({});
   private readonly gradeUpGlowTick = signal(0);
@@ -165,6 +169,8 @@ export class GameService {
     }, durationMs);
   }
   readonly connected = signal(false);
+  /** 指令處理中（探索／工作等；避免重複送出或 UI 無回饋）。 */
+  readonly commandInProgress = signal(false);
   /** 推進一天處理中（等 day:report 回來才可再按）。 */
   readonly tickInProgress = signal(false);
   /** 主角陣亡，本局結束。 */
@@ -177,6 +183,8 @@ export class GameService {
   private reconnectDelayMs = 3000;
   private pollTimer?: ReturnType<typeof setInterval>;
   private apiErrorShown = false;
+  private recentCommandKeys = new Set<string>();
+  private static readonly CHAT_STORAGE_KEY = 'erosion-island-chat-v1';
 
   constructor(private http: HttpClient) {}
 
@@ -238,11 +246,10 @@ export class GameService {
           this.refreshState();
           break;
         case 'chat:message':
-          this.messages.update((arr) => [...arr, msg.data as ChatMessage]);
+          this.appendMessages([msg.data as ChatMessage]);
           break;
         case 'chat:start':
-          this.messages.update((arr) => [
-            ...arr,
+          this.appendMessages([
             { id: msg.data.id, name: msg.data.name, text: '', streaming: true },
           ]);
           break;
@@ -252,6 +259,7 @@ export class GameService {
               m.id === msg.data.id ? { ...m, text: m.text + msg.data.token } : m,
             ),
           );
+          this.persistChat();
           break;
         case 'chat:end':
           this.messages.update((arr) =>
@@ -259,9 +267,10 @@ export class GameService {
               m.id === msg.data.id ? { ...m, streaming: false } : m,
             ),
           );
+          this.persistChat();
           break;
         case 'command:result':
-          this.applyCommandResult(msg.data as CommandResult);
+          this.handleCommandResponse(msg.data as CommandResult);
           break;
       }
     } catch {
@@ -285,6 +294,8 @@ export class GameService {
     if (snap.passiveBreakdown) this.passiveBreakdown.set(snap.passiveBreakdown);
     if (snap.dailyDelta) this.dailyDelta.set(snap.dailyDelta);
     if (snap.dailyHerbDelta != null) this.dailyHerbDelta.set(snap.dailyHerbDelta);
+    if (snap.herbHealCost != null) this.herbHealCost.set(snap.herbHealCost);
+    if (snap.herbHealAmount != null) this.herbHealAmount.set(snap.herbHealAmount);
     if (snap.facilityCosts) this.facilityCosts.set(snap.facilityCosts);
     if (snap.facilityBuildable) this.facilityBuildable.set(snap.facilityBuildable);
     if (snap.shopCosts) this.shopCosts.set(snap.shopCosts);
@@ -297,6 +308,51 @@ export class GameService {
     if (snap.inventory) this.inventory.set(snap.inventory);
     if (snap.facilities) this.facilities.set(snap.facilities);
     if (snap.mineShafts) this.mineShafts.set(snap.mineShafts);
+    if (snap.saveMeta) this.saveMeta.set(snap.saveMeta);
+    this.restoreChatIfMatch();
+  }
+
+  private chatStoragePayload(): string {
+    return JSON.stringify({
+      day: this.day(),
+      loopIndex: this.loopIndex(),
+      messages: this.messages(),
+    });
+  }
+
+  private persistChat(): void {
+    try {
+      localStorage.setItem(GameService.CHAT_STORAGE_KEY, this.chatStoragePayload());
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }
+
+  private restoreChatIfMatch(): void {
+    try {
+      const raw = localStorage.getItem(GameService.CHAT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        day: number;
+        loopIndex: number;
+        messages: ChatMessage[];
+      };
+      if (
+        parsed.day === this.day() &&
+        parsed.loopIndex === this.loopIndex() &&
+        parsed.messages?.length
+      ) {
+        this.messages.set(parsed.messages);
+      }
+    } catch {
+      /* ignore corrupt storage */
+    }
+  }
+
+  private appendMessages(batch: ChatMessage[]): void {
+    if (!batch.length) return;
+    this.messages.update((arr) => [...arr, ...batch]);
+    this.persistChat();
   }
 
   private applyReport(r: DayReport): void {
@@ -336,27 +392,79 @@ export class GameService {
     }
 
     if (batch.length) {
-      this.messages.update((arr) => [...arr, ...batch]);
+      this.appendMessages(batch);
     }
   }
 
+  private parseAgentLogLine(
+    text: string,
+    fallbackName: string,
+  ): { name: string; text: string } {
+    const m = text.match(/^【([^】]+)】(.*)$/);
+    if (m) {
+      return { name: m[1], text: m[2].trim() };
+    }
+    return { name: fallbackName, text };
+  }
+
+  private logSpeaker(
+    agentId: string | undefined,
+    parsedName: string,
+    speakerJob?: string,
+  ): { name: string; jobLabel?: string } {
+    const agent =
+      (agentId ? this.agents().find((a) => a.id === agentId) : undefined) ??
+      this.agents().find((a) => a.name === parsedName);
+    const name = agent?.name ?? parsedName;
+    const jobLabel =
+      speakerJob ??
+      (agent
+        ? jobDisplay(agent.job, agent.is_protagonist, agent.job_display)
+        : undefined);
+    return { name, jobLabel };
+  }
+
   private applyCommandResult(r: CommandResult): void {
-    const label = r.ok ? '行動' : '行動失敗';
+    const fallback = r.ok ? '行動' : '行動失敗';
     const lines =
       r.log_lines && r.log_lines.length > 0 ? r.log_lines : [r.message];
-    this.messages.update((arr) => [
-      ...arr,
-      ...lines.map((text) => ({ name: label, text })),
-    ]);
+    this.appendMessages(
+      lines.map((line) => {
+        const parsed = this.parseAgentLogLine(line, fallback);
+        const speaker = this.logSpeaker(r.agentId, parsed.name, r.speakerJob);
+        return { name: speaker.name, jobLabel: speaker.jobLabel, text: parsed.text };
+      }),
+    );
     if (r.recruited) {
-      this.messages.update((arr) => [
-        ...arr,
-        { name: '徵召', text: `新夥伴加入：${r.recruited!.name}` },
+      const a = r.recruited;
+      this.appendMessages([
+        {
+          name: '徵召',
+          text: `新夥伴加入：${a.name}（${jobDisplay(a.job, a.is_protagonist, a.job_display)}）`,
+        },
       ]);
     }
-    if (r.grade_up && r.agentId) {
+    if ((r.grade_up || r.tier_up) && r.agentId) {
       const tier = r.gradeUpTier ?? 0;
       this.flashGradeUpGlow(r.agentId, tier);
+    }
+  }
+
+  private commandFingerprint(r: CommandResult): string {
+    return `${r.agentId ?? ''}|${r.message}|${(r.log_lines ?? []).join('\0')}`;
+  }
+
+  /** WebSocket 與 HTTP 可能各送一次；去重後仍保證 HTTP 路徑能更新狀態。 */
+  private handleCommandResponse(r: CommandResult, fromHttp = false): void {
+    const fp = this.commandFingerprint(r);
+    const seen = this.recentCommandKeys.has(fp);
+    if (!seen) {
+      this.recentCommandKeys.add(fp);
+      setTimeout(() => this.recentCommandKeys.delete(fp), 4000);
+      this.applyCommandResult(r);
+    }
+    if (fromHttp && (!seen || !this.connected())) {
+      this.refreshState();
     }
   }
 
@@ -376,6 +484,7 @@ export class GameService {
             text: '無法連到後端 API。請確認 Rust 後端在跑（./run.sh 會一併啟動）。',
           },
         ]);
+        this.persistChat();
       },
     });
   }
@@ -393,28 +502,65 @@ export class GameService {
     this.gameOver.set(false);
     this.http.post<Snapshot>('/api/new', { seed }).subscribe((s) => {
       this.messages.set([]);
+      try {
+        localStorage.removeItem(GameService.CHAT_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
       this.applySnapshot(s);
     });
   }
 
   exile(agentId: string): void {
-    if (this.gameOver()) return;
-    this.http.post<CommandResult>('/api/exile', { agentId }).subscribe();
+    if (this.gameOver() || this.commandInProgress()) return;
+    this.commandInProgress.set(true);
+    this.http.post<CommandResult>('/api/exile', { agentId }).subscribe({
+      next: (r) => {
+        this.handleCommandResponse(r, true);
+        this.commandInProgress.set(false);
+      },
+      error: () => this.commandInProgress.set(false),
+    });
+  }
+
+  heal(agentId: string): void {
+    if (this.gameOver() || this.commandInProgress()) return;
+    this.commandInProgress.set(true);
+    this.http.post<CommandResult>('/api/heal', { agentId }).subscribe({
+      next: (r) => {
+        this.handleCommandResponse(r, true);
+        this.commandInProgress.set(false);
+      },
+      error: () => this.commandInProgress.set(false),
+    });
   }
 
   command(agentId: string, action: PlayerAction): void {
-    if (this.gameOver()) return;
-    this.http.post<CommandResult>('/api/command', { agentId, action }).subscribe();
+    if (this.gameOver() || this.commandInProgress()) return;
+    this.commandInProgress.set(true);
+    this.http.post<CommandResult>('/api/command', { agentId, action }).subscribe({
+      next: (r) => {
+        this.handleCommandResponse(r, true);
+        this.commandInProgress.set(false);
+      },
+      error: () => this.commandInProgress.set(false),
+    });
+  }
+
+  private autoCtx() {
+    const fort = this.resources().fortification;
+    return { fortCurrent: fort.current, fortMax: fort.max };
   }
 
   canAutoExecuteAll(): boolean {
-    return this.agentsForAuto().some((a) => canAutoExecute(a));
+    const ctx = this.autoCtx();
+    return this.agentsForAuto().some((a) => canAutoExecute(a, ctx));
   }
 
-  /** 夥伴自動：有職業做對口工作，無職業探索（不含主角）。 */
+  /** 夥伴自動：有職業做對口工作，無職業探索；工滿時學徒改探索。 */
   autoExecuteAll(): void {
     if (this.gameOver()) return;
-    const tasks = buildExecuteAllTasks(this.agentsForAuto());
+    const tasks = buildExecuteAllTasks(this.agentsForAuto(), this.autoCtx());
     if (!tasks.length) {
       alert('沒有可執行的夥伴（需存活、有 SP、非偏執／崩潰、今日未強制休息）。');
       return;
@@ -431,12 +577,19 @@ export class GameService {
     tasks: { id: string; action: PlayerAction }[],
     index = 0,
   ): void {
-    if (index >= tasks.length) return;
+    if (index >= tasks.length) {
+      this.commandInProgress.set(false);
+      return;
+    }
+    if (index === 0) this.commandInProgress.set(true);
     const { id, action } = tasks[index];
     this.http
       .post<CommandResult>('/api/command', { agentId: id, action })
       .subscribe({
-        next: () => this.commandSequenceMixed(tasks, index + 1),
+        next: (r) => {
+          this.handleCommandResponse(r, true);
+          this.commandSequenceMixed(tasks, index + 1);
+        },
         error: () => this.commandSequenceMixed(tasks, index + 1),
       });
   }

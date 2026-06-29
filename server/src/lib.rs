@@ -1,8 +1,11 @@
 //! Erosion Island 後端核心函式庫。
 
+pub mod auto_action;
+pub mod balance_sim;
 pub mod config;
 pub mod erosion;
 pub mod facilities;
+pub mod fortification;
 pub mod game;
 pub mod healing;
 pub mod items;
@@ -10,6 +13,7 @@ pub mod memory;
 pub mod models;
 pub mod names;
 pub mod narrative;
+pub mod persist;
 pub mod profession;
 pub mod resources;
 pub mod rng;
@@ -33,6 +37,7 @@ pub use models::{
 pub use profession::{BaseLine, JobKind, ProfessionGrade, ProfessionSlot};
 pub use narrative::{NarrativeContext, Narrator};
 pub use resources::CommandResult;
+pub use fortification::{fort_repair_unit, fort_upgrade_unit_cost, repair_fortification, upgrade_fortification};
 pub use weather::Weather;
 pub use rng::Rng;
 pub use social::{RelationshipMatrix, SocialEvent, PLAYER_ID};

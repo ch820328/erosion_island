@@ -28,6 +28,19 @@ impl GameLoop {
         Self { config, state, rng }
     }
 
+    /// 從磁碟存檔還原（`GameConfig` 仍從 TOML 重載以套用平衡更新）。
+    pub fn from_saved(state: GameState, rng_state: u32) -> Self {
+        Self {
+            config: GameConfig::load(),
+            state,
+            rng: Rng::from_state(rng_state),
+        }
+    }
+
+    pub fn rng_state(&self) -> u32 {
+        self.rng.state()
+    }
+
     pub fn briefing_speaker_ids(&mut self) -> Vec<String> {
         let max = self.config.narrative.briefing_max_speakers as usize;
         crate::narrative::briefing::pick_speaker_ids(&self.state.agents, max, &mut self.rng)
@@ -126,7 +139,7 @@ impl GameLoop {
         }
         let day = self.state.current_day;
         let loop_index = self.state.loop_index;
-        execute_action(
+        let mut result = execute_action(
             &mut self.state,
             &self.config,
             agent_id,
@@ -134,7 +147,23 @@ impl GameLoop {
             &mut self.rng,
             day,
             loop_index,
-        )
+        );
+        if self
+            .state
+            .agents
+            .iter()
+            .any(|a| a.is_protagonist && !a.alive)
+        {
+            let mut report = DayReport::default();
+            cascade_protagonist_death(&mut self.state, day, loop_index, &mut report);
+            if !report.disaster_effects.is_empty() {
+                match &mut result.log_lines {
+                    Some(lines) => lines.extend(report.disaster_effects),
+                    None => result.log_lines = Some(report.disaster_effects),
+                }
+            }
+        }
+        result
     }
 
     pub fn issue_build_facility(&mut self, agent_id: &str, kind: FacilityKind) -> CommandResult {
@@ -155,14 +184,14 @@ impl GameLoop {
         if self.state.game_over {
             return game_over_block();
         }
-        crate::resources::upgrade_fortification(&mut self.state, &self.config)
+        crate::fortification::upgrade_fortification(&mut self.state, &self.config)
     }
 
     pub fn issue_repair_fort(&mut self) -> CommandResult {
         if self.state.game_over {
             return game_over_block();
         }
-        crate::resources::repair_fortification(&mut self.state, &self.config)
+        crate::fortification::repair_fortification(&mut self.state, &self.config)
     }
 
     pub fn issue_use_item(
@@ -196,6 +225,47 @@ impl GameLoop {
         result
     }
 
+    /// 消耗藥草治療倖存者 HP。
+    pub fn issue_heal(&mut self, agent_id: &str) -> CommandResult {
+        if self.state.game_over {
+            return game_over_block();
+        }
+        match crate::healing::manual_herb_heal(&mut self.state, &self.config, agent_id) {
+            Ok(message) => {
+                self.state.floor_economy();
+                CommandResult {
+                    ok: true,
+                    message,
+                    log_lines: None,
+                    recruited: None,
+                    agent_id: Some(agent_id.to_string()),
+                    tier_up: None,
+                    grade_up: None,
+                    grade_up_tier: None,
+                    job_discovered: None,
+                    speaker_job: self
+                        .state
+                        .agents
+                        .iter()
+                        .find(|a| a.id == agent_id)
+                        .map(|a| a.job_label()),
+                }
+            }
+            Err(message) => CommandResult {
+                ok: false,
+                message,
+                log_lines: None,
+                recruited: None,
+                agent_id: None,
+                tier_up: None,
+                grade_up: None,
+                grade_up_tier: None,
+                job_discovered: None,
+                speaker_job: None,
+            },
+        }
+    }
+
     /// 放逐非主角倖存者（自名冊移除）。
     pub fn issue_exile(&mut self, agent_id: &str) -> CommandResult {
         if self.state.game_over {
@@ -212,6 +282,7 @@ impl GameLoop {
                 grade_up: None,
                 grade_up_tier: None,
                 job_discovered: None,
+        speaker_job: None,
             };
         };
         if self.state.agents[idx].is_protagonist {
@@ -225,6 +296,7 @@ impl GameLoop {
                 grade_up: None,
                 grade_up_tier: None,
                 job_discovered: None,
+        speaker_job: None,
             };
         }
         let name = self.state.agents[idx].name.clone();
@@ -240,6 +312,7 @@ impl GameLoop {
             grade_up: None,
             grade_up_tier: None,
             job_discovered: None,
+        speaker_job: None,
         }
     }
 
@@ -248,7 +321,8 @@ impl GameLoop {
         let plan = self.state.schedule[plan_idx].clone();
         let raw = self.config.disaster.damage_for_cycle(plan.cycle);
         let fort_before = self.state.resources.fortification.current;
-        let overflow = (raw - fort_before).max(0.0);
+        let absorbed = fort_before.min(raw);
+        let overflow = raw - absorbed;
         let day = self.state.current_day;
         let loop_index = self.state.loop_index;
         let disaster_label = plan.disaster_type.label();
@@ -264,9 +338,8 @@ impl GameLoop {
         );
 
         let fort = &mut self.state.resources.fortification;
-        fort.current = (fort.current - raw * 0.5).max(0.0);
+        fort.current = fort_before - absorbed;
         let fort_after = fort.current;
-        let absorbed = raw - overflow;
 
         report.disaster_effects = build_disaster_broadcast(
             day,
@@ -577,6 +650,7 @@ fn game_over_block() -> CommandResult {
         grade_up: None,
         grade_up_tier: None,
         job_discovered: None,
+        speaker_job: None,
     }
 }
 
@@ -648,7 +722,7 @@ mod tests {
     #[test]
     fn volcano_ends_loop_at_365() {
         let mut g = GameLoop::new(cast(), GameConfig::default(), 1);
-        // 需足以撐過 13 次遞增天災（Σ 200×N = 18,200；工事每災耗 100×N）
+        // 需足以撐過 13 次遞增天災（Σ 200×N = 18,200；工事每災耗 200×N）
         g.state.resources.fortification.current = 25_000.0;
         let reports = g.run_year();
         let last = reports.last().unwrap();
@@ -740,6 +814,22 @@ mod tests {
         assert!(agents[2].alive);
         assert!((agents[2].hp - 80.0).abs() < 0.01);
         assert_eq!(report.casualties, vec!["氣象".to_string()]);
+    }
+
+    #[test]
+    fn disaster_deducts_fort_before_hp_overflow() {
+        let mut g = GameLoop::new(cast(), GameConfig::default(), 99);
+        g.state.resources.fortification.current = 150.0;
+        let first_day = g.state.schedule[0].disaster_day;
+        while g.state.current_day < first_day {
+            g.advance_day();
+        }
+        let raw = g.config.disaster.damage_for_cycle(1);
+        assert_eq!(raw, 200.0);
+        let report = g.advance_day();
+        assert!(report.disaster.is_some());
+        assert_eq!(g.state.resources.fortification.current, 0.0);
+        assert!(report.disaster_effects.iter().any(|l| l.contains("穿透傷害 50")));
     }
 
     #[test]

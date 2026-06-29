@@ -70,6 +70,20 @@ impl GameConfig {
     pub fn cycle_bounds(&self, cycle: i64) -> (i64, i64) {
         self.disaster.cycle_bounds(cycle)
     }
+
+    /// 工作／探索受傷量倍率：第 1 天 = 1×，至 volcano 天線性增至 1 + bonus。
+    pub fn field_injury_day_multiplier(&self, day: i64) -> f64 {
+        let bonus = self.weather.field_injury_day_bonus_max;
+        if bonus <= 0.0 {
+            return 1.0;
+        }
+        let total = self.total_days();
+        if total <= 1 {
+            return 1.0;
+        }
+        let progress = ((day - 1).max(0) as f64) / ((total - 1) as f64);
+        1.0 + progress * bonus
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -182,12 +196,10 @@ pub struct EconomyConfig {
     pub farm_stone_cost: f64,
     pub greenhouse_wood_cost: f64,
     pub greenhouse_stone_cost: f64,
-    pub tcm_clinic_wood_cost: f64,
-    pub tcm_clinic_stone_cost: f64,
-    /// 精神科診所：每日全隊精神 +N（每座）
-    pub game_room_wood_cost: f64,
-    pub game_room_stone_cost: f64,
-    pub game_room_mental_per_day: f64,
+    #[serde(default = "default_resource_boost_wood_cost")]
+    pub resource_boost_wood_cost: f64,
+    #[serde(default = "default_resource_boost_stone_cost")]
+    pub resource_boost_stone_cost: f64,
     /// 探索資源量 = 對口工作 base × 此比例 × U(0.5,1)（低於專職單次）
     pub explore_resource_scale: f64,
     /// 探索「有所收穫」物資範圍（legacy，未使用）
@@ -257,11 +269,8 @@ impl Default for EconomyConfig {
             farm_stone_cost: 5.0,
             greenhouse_wood_cost: 10.0,
             greenhouse_stone_cost: 5.0,
-            tcm_clinic_wood_cost: 8.0,
-            tcm_clinic_stone_cost: 7.0,
-            game_room_wood_cost: 8.0,
-            game_room_stone_cost: 7.0,
-            game_room_mental_per_day: 1.0,
+            resource_boost_wood_cost: 8.0,
+            resource_boost_stone_cost: 7.0,
             explore_resource_scale: 0.35,
             explore_food_min: 2.0,
             explore_food_max: 5.0,
@@ -425,6 +434,9 @@ pub struct ProfessionConfig {
     pub spawn_tier0: f64,
     pub spawn_tier1: f64,
     pub spawn_tier2: f64,
+    /// 名額滿時，無職業者野外悟職成功率（再依 tier0/1/2 權重抽階）
+    #[serde(default = "default_self_discover_chance")]
+    pub self_discover_chance: f64,
     pub spawn_tier3: f64,
     pub spawn_tier4: f64,
     /// 職業階級產量加成：有對口職業時 +N×(階+1)，0 階 = +10%（主動本職工作）
@@ -437,6 +449,17 @@ pub struct ProfessionConfig {
     /// 主角升等最高品階（0=主角 … 4=救世主，共五階段）
     #[serde(default = "default_protagonist_max_grade")]
     pub protagonist_max_grade: u8,
+    /// 單一職業線存活人數上限（含主角）
+    #[serde(default = "default_max_per_profession_line")]
+    pub max_per_profession_line: u8,
+}
+
+fn default_max_per_profession_line() -> u8 {
+    7
+}
+
+fn default_self_discover_chance() -> f64 {
+    0.05
 }
 
 fn default_protagonist_max_grade() -> u8 {
@@ -451,6 +474,14 @@ fn default_tier_up_per_tier() -> f64 {
     0.001
 }
 
+fn default_resource_boost_wood_cost() -> f64 {
+    8.0
+}
+
+fn default_resource_boost_stone_cost() -> f64 {
+    7.0
+}
+
 fn default_facility_bonus_pct_per_tier() -> f64 {
     5.0
 }
@@ -460,11 +491,11 @@ fn default_facility_bonus_pct_max() -> f64 {
 }
 
 fn default_tier_pity_counts() -> Vec<u32> {
-    (1..=10).map(|n| n * 100).collect()
+    (1..=10).map(|n| n * 500).collect()
 }
 
 fn default_grade_pity_counts() -> Vec<u32> {
-    vec![3000, 10_000]
+    vec![15_000, 50_000]
 }
 
 fn pity_threshold(counts: &[u32], index: u8) -> u32 {
@@ -482,9 +513,9 @@ impl Default for ProfessionConfig {
     fn default() -> Self {
         Self {
             job_discovery_chance: 0.0,
-            grade_up_chance_per_tier: 0.0001,
+            grade_up_chance_per_tier: 0.00002,
             grade_up_chance: 0.0,
-            tier_up_chance_per_tier: 0.001,
+            tier_up_chance_per_tier: 0.0002,
             promote_chance: 0.0,
             tier_base_chance: 0.0001,
             tier_chance_per_10_actions: 0.0001,
@@ -501,12 +532,14 @@ impl Default for ProfessionConfig {
             spawn_tier0: 0.09,
             spawn_tier1: 0.005,
             spawn_tier2: 0.005,
+            self_discover_chance: default_self_discover_chance(),
             spawn_tier3: 0.0,
             spawn_tier4: 0.0,
             tier_output_bonus_per_level: 0.10,
             facility_bonus_pct_per_tier: 5.0,
             facility_bonus_pct_max: 30.0,
             protagonist_max_grade: 4,
+            max_per_profession_line: default_max_per_profession_line(),
         }
     }
 }
@@ -580,6 +613,9 @@ pub struct HealingConfig {
     pub stability_potion_mental_min: f64,
     pub stability_potion_mental_max: f64,
     pub stability_potion_stress_relief: f64,
+    /// 手動藥草治療：消耗量與回復 HP
+    pub herb_heal_cost: f64,
+    pub herb_heal_amount: f64,
 }
 
 impl Default for HealingConfig {
@@ -592,6 +628,8 @@ impl Default for HealingConfig {
             stability_potion_mental_min: 12.0,
             stability_potion_mental_max: 22.0,
             stability_potion_stress_relief: 20.0,
+            herb_heal_cost: 1.0,
+            herb_heal_amount: 25.0,
         }
     }
 }
@@ -618,6 +656,11 @@ pub struct WeatherConfig {
     pub sandstorm_work_eff: f64,
     pub explore_empty_chance: f64,
     pub explore_injury_chance: f64,
+    pub work_injury_chance: f64,
+    pub field_injury_pct_min: f64,
+    pub field_injury_pct_max: f64,
+    /// 至 volcano 天時，野外／工作受傷量額外倍率（第 1 天 = 1×，末日 = 1 + 此值）
+    pub field_injury_day_bonus_max: f64,
     pub explore_recruit_first_pct: f64,
     pub explore_recruit_min_pct: f64,
     pub explore_river_chance: f64,
@@ -649,7 +692,11 @@ impl Default for WeatherConfig {
             sandstorm_outdoor_eff: 0.55,
             sandstorm_work_eff: 0.75,
             explore_empty_chance: 0.25,
-            explore_injury_chance: 0.10,
+            explore_injury_chance: 0.05,
+            work_injury_chance: 0.05,
+            field_injury_pct_min: 0.025,
+            field_injury_pct_max: 0.10,
+            field_injury_day_bonus_max: 2.0,
             explore_recruit_first_pct: 0.20,
             explore_recruit_min_pct: 0.01,
             explore_river_chance: 0.05,
@@ -836,6 +883,14 @@ mod tests {
         let c = GameConfig::default();
         assert_eq!(c.total_days(), 365);
         assert_eq!(c.volcano_day(), 365);
+    }
+
+    #[test]
+    fn field_injury_day_multiplier_scales_linearly() {
+        let c = GameConfig::default();
+        assert_eq!(c.field_injury_day_multiplier(1), 1.0);
+        assert!((c.field_injury_day_multiplier(183) - 2.0).abs() < 0.01);
+        assert!((c.field_injury_day_multiplier(365) - 3.0).abs() < 0.01);
     }
 
     #[test]
